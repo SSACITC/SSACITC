@@ -1,25 +1,25 @@
 // Firebase is loaded safely: if the CDN is blocked or slow, the public pages still open.
 const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
-let initializeApp, getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, updatePassword, sendEmailVerification, GoogleAuthProvider, signInWithPopup, getFirestore, collection, doc, setDoc, getDoc, deleteDoc, addDoc, onSnapshot, query, where;
+let initializeApp, getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, updatePassword, sendEmailVerification, GoogleAuthProvider, signInWithPopup, verifyBeforeUpdateEmail, getFirestore, collection, doc, setDoc, getDoc, deleteDoc, addDoc, onSnapshot, query, where, writeBatch;
 let fbOk = true;
 try {
   const lim = p => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("Firebase took too long to load")), 9000))]);
   const [A, B, C] = await lim(Promise.all([import(FB + "firebase-app.js"), import(FB + "firebase-auth.js"), import(FB + "firebase-firestore.js")]));
   ({ initializeApp } = A);
-  ({ getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, updatePassword, sendEmailVerification, GoogleAuthProvider, signInWithPopup } = B);
-  ({ getFirestore, collection, doc, setDoc, getDoc, deleteDoc, addDoc, onSnapshot, query, where } = C);
+  ({ getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, updatePassword, sendEmailVerification, GoogleAuthProvider, signInWithPopup, verifyBeforeUpdateEmail } = B);
+  ({ getFirestore, collection, doc, setDoc, getDoc, deleteDoc, addDoc, onSnapshot, query, where, writeBatch } = C);
 } catch (e) {
   fbOk = false; console.error("Firebase failed to load", e);
   const off = async () => { throw Object.assign(new Error("offline"), { code: "auth/network-request-failed" }); };
   initializeApp = () => ({}); getAuth = () => ({}); getFirestore = () => ({}); onAuthStateChanged = (a, cb) => setTimeout(() => cb(null), 0);
-  signInWithEmailAndPassword = createUserWithEmailAndPassword = sendPasswordResetEmail = updatePassword = sendEmailVerification = signInWithPopup = off; signOut = async () => {};
-  GoogleAuthProvider = class {}; collection = doc = query = where = () => ({}); onSnapshot = () => () => {}; setDoc = getDoc = deleteDoc = addDoc = off;
+  signInWithEmailAndPassword = createUserWithEmailAndPassword = sendPasswordResetEmail = updatePassword = sendEmailVerification = signInWithPopup = verifyBeforeUpdateEmail = off; signOut = async () => {};
+  GoogleAuthProvider = class {}; collection = doc = query = where = () => ({}); onSnapshot = () => () => {}; setDoc = getDoc = deleteDoc = addDoc = off; writeBatch = () => ({ set(){}, update(){}, commit: off });
 }
 // ===== SETTINGS (edit here) =====
 const CONFIG = {
   firebase: { apiKey: "AIzaSyDSJnVF78k_2bwO2Q1iN4DxVemG-4EBBVE", authDomain: "ssacitc-1f62f.firebaseapp.com", projectId: "ssacitc-1f62f", storageBucket: "ssacitc-1f62f.firebasestorage.app", messagingSenderId: "730024720349", appId: "1:730024720349:web:551ee0cadb91192c556834" },
   adminEmail: "vlogselectroshial@gmail.com", // whoever logs in with this email (and its password) is the admin
-  clubMail: "ssacitc2023@gmail.com",         // member password-reset emails go to this inbox
+  clubMail: "ssacitc.official@gmail.com",         // member password-reset emails go to this inbox
   facebook: "https://www.facebook.com/ssacitc",
   instagram: "https://www.instagram.com/ssacitc_official/",
   // Default committee. The admin imports this list once, then edits it inside the site.
@@ -77,7 +77,7 @@ const TOPIC = {
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fbApp = initializeApp(CONFIG.firebase), auth = getAuth(fbApp), fs = getFirestore(fbApp);
-const PRIV = ["members", "notices", "formal", "roster", "notifs", "staff", "records", "dposts", "qall"], PUB = ["committee", "gallery", "rank", "settings", "videos", "projects", "qa"], cache = Object.fromEntries([...PRIV, ...PUB].map(k => [k, []]));
+const PRIV = ["members", "notices", "formal", "roster", "notifs", "staff", "records", "dposts", "qall", "attlist", "feeitems", "applications", "privateSettings"], PUB = ["committee", "gallery", "rank", "settings", "videos", "projects", "qa", "events", "publicStats"], cache = Object.fromEntries([...PRIV, ...PUB].map(k => [k, []]));
 const clone = v => typeof structuredClone === "function" ? structuredClone(v) : JSON.parse(JSON.stringify(v));
 const fail = e => { console.error(e); toast(e && e.code === "permission-denied" ? "Not allowed. Please log in again." : "Could not save. Check your internet."); };
 // db.get returns a copy of the live data; db.set writes only the items that changed to Firestore.
@@ -164,19 +164,73 @@ const P = {
   send: '<path d="m22 2-11 11M22 2l-7 20-4-9-9-4z"/>', camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>', logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'
 };
+P.caret = '<path d="m6 9 6 6 6-6"/>';
 P.dots = '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>';
 Object.assign(P, { check: '<path d="M20 6 9 17l-5-5"/>', cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>', help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>', video: '<path d="m22 8-6 4 6 4z"/><rect x="2" y="6" width="14" height="12" rx="2"/>', trophy: '<path d="M6 9H4a2 2 0 0 1-2-2V5h4M18 9h2a2 2 0 0 0 2-2V5h-4M6 3h12v6a6 6 0 0 1-12 0zM12 15v4M8 21h8"/>' });
 const ic = n => `<svg class="i" viewBox="0 0 24 24">${P[n] || ""}</svg>`;
 $$("[data-ic]").forEach(el => el.innerHTML = ic(el.dataset.ic));
+const NAV_ICONS = {"#home":"home","#about":"about","#focus":"focus-areas","#ranking":"ranking","#events":"activities","#projects":"projects","#gallery":"gallery","#notices":"notices","#join":"membership","#contact":"contact"};
+const NAV_PATHS = {"home": "<path d=\"M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5\"/><circle cx=\"12\" cy=\"7.8\" r=\".6\"/>", "focus-areas": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><circle cx=\"12\" cy=\"12\" r=\"5\"/><circle cx=\"12\" cy=\"12\" r=\"1.2\"/>", "ranking": "<path d=\"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3\"/>", "activities": "<path d=\"M3 12h4l3-8 4 16 3-8h4\"/>", "projects": "<path d=\"m8 8-5 4 5 4M16 8l5 4-5 4M14 5l-4 14\"/>", "gallery": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><circle cx=\"9\" cy=\"10\" r=\"1.8\"/><path d=\"m21 16-5-5-9 9\"/>", "notices": "<path d=\"M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20a2 2 0 0 0 4 0\"/>", "membership": "<circle cx=\"9\" cy=\"8\" r=\"4\"/><path d=\"M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6\"/>", "contact": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"m3 7 9 6 9-6\"/>", "panel": "<circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1\"/><path d=\"M16 4.8a3.2 3.2 0 0 1 0 6.2\"/><path d=\"M18 14.3a5 5 0 0 1 3 4.7v1\"/>"};
+const navIc = n => `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">${NAV_PATHS[n]}</svg>`;
+$$("#nav > a, #ddm > a").forEach(x => { const n = NAV_ICONS[x.getAttribute("href")]; if (n) x.insertAdjacentHTML("afterbegin", navIc(n)); });
+$("#ddb").insertAdjacentHTML("afterbegin", navIc("panel"));
+const setNavCompact = compact => { const n=$("#nav"); if(!n)return; n.classList.toggle("nav-compact",!!compact); try{localStorage.setItem("ssacitc-nav-compact",compact?"1":"0");}catch(e){} };
+try{setNavCompact(localStorage.getItem("ssacitc-nav-compact")==="1");}catch(e){}
+$("#navCompactBtn").onclick=()=>setNavCompact(true); $("#navExpandBtn").onclick=()=>setNavCompact(false);
+const closeDrawer=()=>{ $("#nav").classList.remove("open"); $("#navScrim").classList.remove("on"); document.body.classList.remove("nav-open"); $("#menuBtn").setAttribute("aria-expanded","false"); };
+$("#navScrim").onclick=closeDrawer;
+$("#nav").addEventListener("click",e=>{if(e.target.closest("a[href^='#']"))closeDrawer();});
+
 
 // ---------- public page content ----------
 const R = {};
 const focus = [["brain", "AI", "Explore how intelligent tools work and experiment with thoughtful applications."], ["bot", "Robotics", "Learn about sensors, mechanisms, and the process of bringing ideas to life."], ["code", "Programming", "Practice problem-solving and turn concepts into working code."], ["shield", "Cybersecurity", "Build awareness of digital safety and explore responsible security practices."], ["globe", "Web Development", "Discover the tools and techniques behind useful, accessible websites."], ["pen", "Creative Design", "Shape ideas through visual thinking, digital design, and creative making."]];
 $("#tiles").innerHTML = [["about", "Who we are", "What the club stands for."], ["events", "What we do", "Workshops, builds and talks."], ["join", "Join us", "Register and become a member."]].map(t => `<a href="#${t[0]}"><h3>${t[1]}</h3><p>${t[2]}</p>${ic("arrow")}</a>`).join("");
+const HOME_POSTERS = [
+  { img: "olympiad-2023.jpg", title: "1st Annual Olympiad 2023", date: "16 September 2023", tag: "IGNITE • INNOVATE • INSPIRE", desc: "An academic competition celebrating student interest in science, technology, mathematics and creative problem-solving." },
+  { img: "nova-spectrum-24.jpg", title: "SSACITC: Nova Spectrum ’24", date: "4 May 2024", tag: "INNOVATE THE HORIZON, IGNITE THE CANVAS", desc: "Segments: Drawing, Poster Designing, ICT Project Display, Math & ICT Olympiad and Sci-Fi Story Writing, with certificates, souvenirs, cultural programmes and a Popular Choice Award." },
+  { img: "visionnex-25.jpg", title: "VisionNEX 25", date: "20 August 2025", tag: "WHERE TECH MEETS IMAGINATION", desc: "Segments: ICT Quiz, Science Quiz, Math Quiz and Drawing. Group A (Classes 6–8) and Group B (Classes 9–10), with ZED IT BD as honour partner." }
+];
+const HOME_OBJ = [["Build practical skills", "Introduce students to programming, computer applications and useful digital tools."], ["Develop creativity", "Encourage drawing, graphic design, poster design, digital content and presentation skills."], ["Promote academic curiosity", "Explore ICT, science, mathematics and technology-related topics through engaging activities."], ["Encourage collaboration", "Support teamwork, peer learning, student participation and knowledge sharing."], ["Inspire innovation", "Motivate students to develop ideas, display projects and approach problems creatively."], ["Celebrate student potential", "Create opportunities for students to demonstrate their talents through events and competitions."]];
+const HOME_AREAS = [["code", "Technology & ICT", "Programming, digital literacy, ICT quizzes and practical technology exploration."], ["pen", "Creative Arts & Design", "Drawing, poster designing, visual communication and creative expression."], ["bot", "Projects & Innovation", "ICT project displays, idea development and student-led demonstrations."], ["brain", "Academic Enrichment", "Science and mathematics quizzes, Olympiad-style challenges and knowledge sharing."], ["video", "Media & Storytelling", "Sci-fi story writing, digital content and creative communication."], ["trophy", "Community & Events", "Collaborative events, student participation, certificates and recognition."]];
+const HOME_VALUES = [["CURIOSITY", "Explore & discover"], ["CREATIVITY", "Imagine & create"], ["INTEGRITY", "Act responsibly"], ["TEAMWORK", "Grow together"]];
+if ($("#homeDetails")) $("#homeDetails").innerHTML = `
+  <section class="home-block home-overview" id="overview"><p class="kick">01 / CLUB OVERVIEW</p><h2>A student-led platform for technology, creativity &amp; innovation.</h2>
+    <blockquote class="home-quote"><span>LEARN • INNOVATE • LEAD</span><p>“Nurturing tech enthusiasts, building bridges between information and innovation.”</p></blockquote>
+    <p class="lead">Safiuddin Sarker Academy and College Information and Technology Club (SSACITC) is a student-focused technology community based at Safiuddin Sarker Academy &amp; College in Tongi, Gazipur, Bangladesh.</p>
+    <div class="home-two"><article class="panel"><h3>Purpose</h3><p class="muted">The club creates an engaging environment where students can explore technology, strengthen practical and creative skills, take part in academic and co-curricular activities, and learn through collaboration.</p></article>
+    <article class="panel home-glance"><h3>At a glance</h3><ul><li><b>2.7K+</b><span>Followers on the club’s Facebook page</span></li><li><b>Science, Technology &amp; Engineering</b><span>Public page category</span></li><li><b>Tongi, Gazipur</b><span>Bangladesh</span></li></ul></article></div>
+    <p class="home-principle"><b>Guiding principle:</b> Learn by exploring, grow by creating, and lead through collaboration.</p>
+  </section>
+  <section class="home-block" id="direction"><p class="kick">02 / STRATEGIC DIRECTION</p><h2>Built around accessible learning and responsible technology.</h2>
+    <p class="muted home-sub">Student participation, creative exploration and the responsible use of technology guide everything the club does.</p>
+    <div class="home-two"><article class="panel home-vm"><span class="home-work-icon">${ic("globe")}</span><h3>Vision</h3><p class="muted">To foster a digitally aware and innovation-driven student community where learners can discover, develop and apply technology for positive impact.</p></article>
+    <article class="panel home-vm"><span class="home-work-icon">${ic("bot")}</span><h3>Mission</h3><p class="muted">To encourage hands-on learning, creative problem-solving, peer collaboration and responsible digital participation through meaningful club activities and learning opportunities.</p></article></div>
+    <h3 class="home-h3">Strategic objectives</h3>
+    <ol class="home-obj">${HOME_OBJ.map((o, i) => `<li><i>${String(i + 1).padStart(2, "0")}</i><span><b>${o[0]}</b><em>${o[1]}</em></span></li>`).join("")}</ol>
+    <h3 class="home-h3">Core activity areas</h3>
+    <div class="home-areas">${HOME_AREAS.map(a => `<article><span class="home-work-icon">${ic(a[0])}</span><h4>${a[1]}</h4><p>${a[2]}</p></article>`).join("")}</div>
+    <h3 class="home-h3">Guiding values</h3>
+    <div class="home-values">${HOME_VALUES.map(v => `<div><b>${v[0]}</b><span>${v[1]}</span></div>`).join("")}</div>
+  </section>
+  <section class="home-block" id="portfolio"><p class="kick">03 / EVENT PORTFOLIO</p><h2>Events we have organised.</h2><p class="muted home-sub">A snapshot of the club’s documented events with the original promotional artwork. Tap a poster to enlarge it.</p>
+    <div class="home-events">${HOME_POSTERS.map(p => `<article class="home-event"><button type="button" class="home-poster" data-poster="${p.img}" data-cap="${esc(p.title)}" aria-label="Enlarge poster: ${esc(p.title)}"><img src="${p.img}" alt="${esc(p.title)} poster" loading="lazy" decoding="async"></button><div><h3>${p.title}</h3><p class="home-event-date">${p.date}</p><small class="home-tag">${p.tag}</small><p class="muted">${p.desc}</p></div></article>`).join("")}</div>
+  </section>
+  <section class="home-block"><div class="home-section-heading"><div><p class="kick">REAL WORK. REAL LEARNING.</p><h2>What we do</h2><p class="muted">From the first line of code to a project you can show the world.</p></div><a class="lnk" href="#events">Explore activities →</a></div><div class="home-stats" id="homeStats"></div><div class="home-work-grid" id="homeWorkCards"></div></section>
+  <section class="home-block home-feature-row"><article class="home-upcoming panel" id="homeUpcoming"><p class="kick">UP NEXT</p><h2>Upcoming event</h2><p class="muted">Confirmed event details will appear here when the Admin publishes an event notice.</p><a class="btn ghost sm" href="#notices">View notices</a></article><article class="home-spotlight panel"><p class="kick">PEOPLE BEHIND THE IDEAS</p><h2>Member spotlight</h2><p class="muted">Meet the people who help SSACITC learn, create and grow.</p><div id="homeSpotlight" class="home-spotlight-list"></div><a class="lnk" href="#organizing">Meet the team →</a></article></section>
+  <section class="home-block"><div class="home-section-heading"><div><p class="kick">WATCH · LEARN · BUILD</p><h2>Featured videos</h2><p class="muted">Tutorials and club videos selected by the Admin.</p></div><a class="lnk" href="#events">More activities →</a></div><div class="vids" data-vp="home"></div><p id="homeVideoEmpty" class="muted small">The Admin can feature YouTube tutorials here by adding a video and selecting “Home page”.</p></section>
+  <section class="home-block"><p class="kick">HOW MEMBERSHIP WORKS</p><h2>Start with an idea. Grow through practice.</h2>
+    <ol class="home-steps"><li><b>Register</b><span>Submit your student details and choose a learning area.</span></li><li><b>Verification</b><span>Existing member-list matches can proceed; other applications wait for committee review.</span></li><li><b>Explore</b><span>Read club notices, take part in activities and follow your learning path.</span></li><li><b>Create</b><span>Work on a small project, share it and support other learners.</span></li></ol>
+    <div class="home-cta"><h3>Ready to explore technology with us?</h3><p class="muted">Join the club, explore what we do, or learn more about the community.</p><div class="btns row"><a class="btn primary" href="#joinus">Join SSACITC</a><a class="btn ghost" href="#about">Explore the club</a></div></div>
+  </section>
+  <section class="home-block home-moving"><p class="kick">MOVING FORWARD</p><h2>Stronger participation, better showcases.</h2>
+    <p class="lead">Building on these event experiences, SSACITC aims to strengthen student participation through structured learning sessions, creative showcases, project displays and well-organised academic competitions, subject to institutional approval and available resources.</p>
+    <div class="home-contact"><a href="mailto:ssacitc.official@gmail.com"><b>Email</b><span>ssacitc.official@gmail.com</span></a><a data-social="facebook" href="#"><b>Facebook</b><span>SSAC Information &amp; Technology Club</span></a><div><b>Location</b><span>Safiuddin Sarker Academy &amp; College, Tongi, Gazipur, Bangladesh</span></div></div>
+    <p class="home-motto">DREAM • DEVELOP • DIGITALIZE</p></section>`
 $("#focusList").innerHTML = focus.map(f => `<article><h3><span class="ico">${ic(f[0])}</span>${f[1]}</h3><p>${f[2]}</p></article>`).join("");
 const ini = n => n.split(" ").filter(w => /^[A-Za-z]/.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-const RANK = ["President", "General Secretary", "Vice President", "Joint Secretary", "Assistant Joint Secretary", "Membership Secretary", "Treasurer", "Publication Secretary", "Public Relation Secretary", "Event Management Secretary", "Sergeant at arms", "Facilitator", "Executive", "Moderator"];
-const rank = p => { const i = RANK.indexOf(p); return i < 0 ? 50 : i; };
+const RANK = ["Moderator", "Chief Executive", "Executive", "President", "General Secretary", "Vice President", "Joint Secretary", "Assistant Joint Secretary", "Membership Management Secretary", "Treasurer", "Publication Secretary", "Public Relation Secretary", "Event Management Secretary", "Sergeant at arms", "Facilitator"];
+const rank = p => { p = String(p || "").trim(); let i = RANK.indexOf(p); if (i < 0 && /chief\s*executive/i.test(p)) i = RANK.indexOf("Chief Executive"); return i < 0 ? 50 : i; };
 const byRank = (a, b) => rank(a.post) - rank(b.post) || String(a.name).localeCompare(b.name);
 const defaults = () => [...CONFIG.panelists.map(p => ({ ...p, pop: true })), { id: "moderator", pid: "MOD", name: CONFIG.moderator, post: "Moderator", pop: true }];
 const committeeList = () => { const c = db.get("committee"); return c.length ? c : defaults(); };
@@ -201,6 +255,60 @@ const ERR = { "auth/invalid-credential": "Wrong ID/email or password.", "auth/wr
 const eMsg = e => ERR[e.code] || "Something went wrong: " + (e.code || e.message);
 let regShown = true;
 const regOpen = () => { const x = db.get("settings").find(v => v.id === "reg"); return !x || x.open !== false; };
+// Registration confirmation form: open the browser print dialog so the student can save a PDF.
+const makeRegistrationNo = () => {
+  const y = new Date().getFullYear();
+  const token = Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `SSACITC-REG-${y}-${token}`;
+};
+const registrationStatus = m => m.status === "approved" ? "Registered / Member-list matched" : "Pending committee review";
+function downloadRegistrationForm(m) {
+  const w = window.open("", "_blank");
+  if (!w) return toast("Allow pop-ups to open your registration form.");
+  const date = new Date(m.registeredAt || m.at || Date.now()).toLocaleDateString("en-GB");
+  const val = x => esc(x || "—");
+  w.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SSACITC Membership Registration</title>
+  <style>
+  *{box-sizing:border-box}body{font:12px/1.45 Arial,sans-serif;color:#17213d;margin:0;background:#eef1f7}
+  .toolbar{max-width:210mm;margin:14px auto;display:flex;justify-content:flex-end;gap:8px}
+  button{border:0;border-radius:7px;padding:10px 16px;background:#14234b;color:white;font-weight:700}
+  .sheet{width:210mm;min-height:297mm;margin:0 auto 20px;background:#fff;padding:12mm 12mm 10mm;box-shadow:0 8px 30px #0002}
+  .head{background:#0c1535;color:white;padding:15px 18px;display:flex;align-items:center;gap:16px;border-bottom:5px solid #77cfe0}
+  .head img.logo{width:78px;height:78px;object-fit:contain}.head h1{font-size:20px;line-height:1.2;margin:0 0 5px}.head p{margin:0;color:#9de1ed;font-size:12px}
+  .formno{margin-left:auto;align-self:flex-start;font-size:10px;white-space:nowrap}
+  .section{background:#101a3c;color:#fff;padding:6px 10px;margin:15px 0 9px;border-left:5px solid #68c9d9;font-weight:bold}
+  .personal{display:grid;grid-template-columns:1fr 1fr 92px;gap:8px 12px}.field{min-height:43px}.field.wide{grid-column:span 2}.field label{display:block;color:#59647d;font-size:10px;margin-bottom:3px}.value{min-height:27px;border:1px solid #b9bfd0;border-radius:4px;background:#f4f5fa;padding:5px 7px;overflow-wrap:anywhere}
+  .photo{grid-column:3;grid-row:1 / span 4;border:1px dashed #aab2c7;border-radius:6px;min-height:125px;display:flex;align-items:center;justify-content:center;padding:5px;color:#69738a;text-align:center;font-size:10px}.photo img{max-width:100%;max-height:125px;object-fit:contain}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}.why{min-height:74px;white-space:pre-wrap}
+  .declaration{display:flex;gap:8px;align-items:flex-start;margin:12px 0 30px}.tick{width:14px;height:14px;border:1px solid #25304c;flex:none}
+  .signs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:25px;margin:30px 0 18px}.line{border-top:1px solid #65708a;padding-top:4px;color:#667089;font-size:10px}
+  .office{border:1px dashed #9da8c0;background:#f5f6fb;padding:10px;border-radius:6px;font-size:10px}
+  .foot{border-top:1px solid #d5d9e4;margin-top:24px;padding-top:8px;color:#667089;font-size:9px;display:flex;justify-content:space-between}
+  @page{size:A4;margin:0}@media print{body{background:#fff}.toolbar{display:none}.sheet{margin:0;box-shadow:none;width:210mm;min-height:297mm;page-break-after:avoid}}
+  @media screen and (max-width:760px){.sheet{width:100%;min-height:0;padding:16px}.head h1{font-size:16px}.toolbar{padding:0 12px}}
+  </style></head><body><div class="toolbar"><button id="savePdf">Download / Save as PDF</button><button id="closePdf">Close</button></div>
+  <main class="sheet"><header class="head"><img class="logo" src="logo.jpg" alt="SSACITC"><div><h1>MEMBERSHIP REGISTRATION</h1><p>SSAC Information Technology Club</p><p>Explore ideas. Develop skills. Build alongside others.</p></div><div class="formno">FORM NO: ${val(m.registrationNo)}</div></header>
+  <div class="section">1. PERSONAL INFORMATION</div>
+  <div class="personal">
+   <div class="field wide"><label>Full name</label><div class="value">${val(m.name)}</div></div>
+   <div class="photo">${m.photoURL ? `<img src="${esc(m.photoURL)}" alt="Applicant photograph">` : "Applicant photograph"}</div>
+   <div class="field"><label>Roll</label><div class="value">${val(m.roll)}</div></div><div class="field"><label>Class</label><div class="value">${val(m.cls)}</div></div>
+   <div class="field"><label>ID number (10 digits)</label><div class="value">${val(m.sid)}</div></div><div class="field"><label>Date of birth (DD / MM / YYYY)</label><div class="value">${val(m.birth ? new Date(m.birth+"T00:00:00").toLocaleDateString("en-GB") : "")}</div></div>
+   <div class="field"><label>Mobile (WhatsApp)</label><div class="value">${val(m.phone)}</div></div><div class="field"><label>Email</label><div class="value">${val(m.email)}</div></div>
+  </div>
+  <div class="section">2. CLUB PREFERENCE</div>
+  <div class="two"><div class="field"><label>Department</label><div class="value">${val(m.dept)}</div></div><div class="field"><label>Section (what you want to learn)</label><div class="value">${val(m.learn)}</div></div></div>
+  <div class="field" style="margin-top:8px"><label>Why do you want to join?</label><div class="value why">${val(m.why)}</div></div>
+  <div class="section">3. DECLARATION</div>
+  <div class="declaration"><span class="tick">✓</span><span>I have read the rules of SSACITC and agree to follow them. The information above is true to the best of my knowledge.</span></div>
+  <div class="signs"><div class="line">Applicant signature</div><div class="line">Date: ${date}</div><div class="line">Authorised by (Club Executive)</div></div>
+  <div class="office"><b>FOR OFFICE USE ONLY</b><p>Member ID: __________________ &nbsp;&nbsp; Received on: ${date} &nbsp;&nbsp; Status: ${m.status === "approved" ? "Approved" : "Pending"} / Rejected</p><small>Registration status: ${val(registrationStatus(m))}</small></div>
+  <div class="foot"><span>ssacitc.github.io/Ssac1978</span><span>Build | AI & Create | Robotics | Web & Design</span></div></main></body></html>`);
+  w.document.close();
+  w.document.getElementById("savePdf").addEventListener("click", () => w.print());
+  w.document.getElementById("closePdf").addEventListener("click", () => w.close());
+}
+
 R.register = pg => {
   regShown = regOpen();
   if (!regShown) { pg.innerHTML = `<header class="ph"><h2>Registration is closed</h2><p class="lead">New registrations are not open right now. Existing members and panelists can log in.</p></header><a class="btn primary" href="#login">Log in</a>`; return; }
@@ -209,6 +317,8 @@ R.register = pg => {
   <form id="regF" class="form"><div class="two"><label>Name<input name="name" required></label><label>Roll<input name="roll" inputmode="numeric" required></label></div>
   <div class="two"><label>Class<select name="cls" required><option value="">Select</option>${[6, 7, 8, 9, 10, 11, 12].map(c => `<option value="${c}">Class ${c}</option>`).join("")}</select></label><label>ID number (10 digits)<input name="sid" required inputmode="numeric" maxlength="10" pattern="[0-9]{10}" title="Exactly 10 digits"></label></div>
   <div class="two"><label>Mobile (WhatsApp)<input name="phone" type="tel" required></label><label>Email<input name="email" type="email" required></label></div>
+  <label>Date of birth<input name="birth" type="date" required max="${todayStr()}"></label>
+  <label>Applicant photo (JPG, PNG or WEBP; maximum 2 MB)<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required><small class="muted">Upload a clear passport-size photograph. Maximum file size: 2 MB.</small></label>
   <label>Why do you want to join?<textarea name="why" rows="4" required placeholder="Write in detail"></textarea></label>
   <div class="two"><label>Department<select name="dept" required><option value="">Select</option>${Object.keys(CONFIG.depts).map(d => `<option>${d}</option>`).join("")}</select></label><label>Section (what you want to learn)<select name="learn" required disabled><option value="">Select department first</option></select></label></div>
   <div class="two"><label>Password<input name="pw" type="password" minlength="8" required></label><label>Confirm password<input name="pw2" type="password" required></label></div>
@@ -216,59 +326,113 @@ R.register = pg => {
   const dsel = $("[name=dept]", pg), lsel = $("[name=learn]", pg);
   dsel.onchange = () => { const L = CONFIG.depts[dsel.value] || []; lsel.innerHTML = `<option value="">${L.length ? "Select" : "Select department first"}</option>` + L.map(l => `<option>${l}</option>`).join(""); lsel.disabled = !L.length; };
   $("#regF").onsubmit = async e => {
-    e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)); d.email = d.email.trim().toLowerCase(); d.sid = d.sid.trim().toLowerCase();
+    e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)); const photoFile = f.elements.photo.files[0]; delete d.photo; if (!photoFile || !["image/jpeg","image/png","image/webp"].includes(photoFile.type) || photoFile.size > 2 * 1024 * 1024) return msg("#regMsg", "Choose a JPG, PNG or WEBP photo up to 2 MB.", "err"); d.email = d.email.trim().toLowerCase(); d.sid = d.sid.trim().toLowerCase();
     if (!/^\d{10}$/.test(d.sid)) return msg("#regMsg", "ID number must be exactly 10 digits.", "err");
     if (!strongPw(d.pw)) return msg("#regMsg", PW_HINT, "err");
     if (d.pw !== d.pw2) return msg("#regMsg", "Passwords do not match.", "err");
     const btn = $("button.primary", f); btn.disabled = true; msg("#regMsg", "Please wait…"); authBusy = true;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, authEmail(d.sid), d.pw), id = cred.user.uid;
-      const base = { id, sid: d.sid, name: d.name.trim(), roll: d.roll.trim(), cls: d.cls, phone: d.phone.trim(), phone10: dg(d.phone), email: d.email, why: d.why.trim(), dept: d.dept, learn: d.learn, prog: [], at: Date.now() };
+      if (await loginDoc(d.sid)) throw { code: "custom/id-used" };
+      // an older account may already hold this ID
+      try { const t = await createUserWithEmailAndPassword(auth, authEmail(d.sid), d.pw); await t.user.delete(); }
+      catch (er) { throw er.code === "auth/email-already-in-use" ? { code: "custom/id-used" } : er; }
+      const cred = await createUserWithEmailAndPassword(auth, d.email, d.pw), id = cred.user.uid;
+      msg("#regMsg", "Saving your photo…"); const photoURL = await img(photoFile, 420);
+      const base = { id, photoURL, sid: d.sid, name: d.name.trim(), roll: d.roll.trim(), cls: d.cls, phone: d.phone.trim(), phone10: dg(d.phone), email: d.email, why: d.why.trim(), birth: okBirth(d.birth) ? d.birth : "", dept: d.dept, learn: d.learn, prog: [], at: Date.now(), registeredAt: Date.now(), registrationNo: makeRegistrationNo() };
       let match = true;
       try { await setDoc(doc(fs, "members", id), { ...base, status: "approved", mid: d.sid, how: "list", decidedAt: Date.now(), decidedBy: "Member list" }); }
       catch (er) { match = false; await setDoc(doc(fs, "members", id), { ...base, status: "pending" }); }
+      await setDoc(doc(fs, "logins", d.sid), { email: d.email, uid: id, ready: true }).catch(e => console.warn("logins", e.code));
       await addDoc(collection(fs, "notifs"), { to: "p", type: match ? "joined" : "apply", text: match ? `${base.name} joined. The ID matched the member list.` : `${base.name} (Class ${base.cls}) applied to join.`, at: Date.now(), read: false }).catch(() => {});
-      pg.innerHTML = `<div class="panel"><h3>Thank you, ${esc(base.name)}!</h3><p class="muted">${match ? "Your ID matched the club member list, so your account is ready." : "Your ID number is not in the member list yet, so your request went to the panelists. They will accept or reject it. Open this site again later to check."}</p><a class="btn primary" href="#${match ? "m-home" : "home"}">${match ? "Open my account" : "Back to home"}</a></div>`;
+      base.status = match ? "approved" : "pending";
+      pg.innerHTML = `<div class="panel"><h3>Thank you, ${esc(base.name)}!</h3><p class="muted">${match ? "Your ID matched the club member list, so your account is ready." : "Your ID number is not in the member list yet, so your request went to the panelists for review."}</p><p class="msg"><b>Registration No.:</b> ${esc(base.registrationNo)}</p><p class="muted small">Download and keep your official SSACITC registration form. You can save it as a PDF.</p><div class="btns row"><button class="btn primary" id="regPdf">Download Registration Form (PDF)</button><a class="btn ghost" href="#${match ? "m-home" : "home"}">${match ? "Open my account" : "Back to home"}</a></div></div>`;
+      $("#regPdf").onclick = () => downloadRegistrationForm(base);
     } catch (er) { btn.disabled = false; msg("#regMsg", eMsg(er), "err"); }
     setTimeout(() => { authBusy = false; }, 900);
   };
 };
-let loginMode = "login";
+// ===== Join SSACITC =====
+const JT={m:{n:"Member",b:[["Why you will be a member",["Learn coding, design and online safety with friends","Build real projects and show them on this site","Join workshops, contests and tech events"]],["How you can be a member",["Register online with your ID number","The panelists check your request","Log in to read club notices","Join sessions and keep learning"]],["Responsibilities",["Follow the club rules and respect everyone","Join sessions when you can","Use technology safely and honestly"]],["Benefits",["Certificates and recognition","A place on the club ranking","New friends and mentors"]]]}};
+R.joinus=pg=>{
+  const k=pg.dataset.k||"m",t=JT[k];
+  pg.innerHTML=`<header class="ph"><h2>Join SSACITC</h2><p class="lead">You want to be</p></header>
+  <div class="opts">${Object.keys(JT).map(x=>`<button type="button" class="opt ${x===k?"on":""}" data-k="${x}"><i></i>${JT[x].n}</button>`).join("")}</div>
+  ${t.b.map(b=>`<div class="jcard"><h3>${b[0]}</h3><ol>${b[1].map(x=>`<li>${x}</li>`).join("")}</ol></div>`).join("")}
+  <button type="button" class="btn primary jbtn" id="jgo">Join as ${t.n} <span data-ic="arrow"></span></button>`;
+  $$("[data-ic]",pg).forEach(el=>el.innerHTML=ic(el.dataset.ic));
+  $$(".opt",pg).forEach(b=>b.onclick=()=>{pg.dataset.k=b.dataset.k;R.joinus(pg);});
+  $("#jgo",pg).onclick=()=>go("register");
+};
+Object.assign(ERR, { "custom/id-used": "This ID is already registered. Please log in or use Forgot password." });
+const loginDoc = async sid => { try { const s = await getDoc(doc(fs, "logins", sid)); return s.exists() ? s.data() : null; } catch (e) { return null; } };
+const maskMail = e => e.replace(/^([^@]{1,2})[^@]*/, "$1***");
+// ID number -> the member's own email; older accounts still use the club alias.
+async function signInKey(key, pw) {
+  if (key.includes("@")) return signInWithEmailAndPassword(auth, key, pw);
+  const L = await loginDoc(key);
+  if (L) try { const c = await signInWithEmailAndPassword(auth, L.email, pw); if (!L.ready) setDoc(doc(fs, "logins", key), { ...L, ready: true }).catch(() => {}); return c; }
+    catch (e) { if (L.ready || !/invalid-credential|user-not-found|wrong-password/.test(e.code)) throw e; }
+  return signInWithEmailAndPassword(auth, authEmail(key), pw);
+}
+// Move an older member account to the member's own email (they confirm by email).
+async function moveToOwnEmail(user) {
+  try {
+    if (!isMemberMail(user.email) || localStorage.getItem("moved-" + user.uid)) return;
+    const s = await getDoc(doc(fs, "members", user.uid)), m = s.data();
+    if (!m || !m.email) return;
+    await setDoc(doc(fs, "logins", m.sid), { email: m.email, uid: user.uid, ready: false });
+    await verifyBeforeUpdateEmail(user, m.email);
+    localStorage.setItem("moved-" + user.uid, "1");
+    toast("Check your email and confirm the link, so password reset comes to you.");
+  } catch (e) { console.warn("email move", e.code || e.message); }
+}
 R.login = pg => {
-  loginMode = "login";
+  pg.innerHTML = `<header class="ph"><h2>Log in</h2><p class="lead">Choose your account type.</p></header><div class="pick"><a href="#member-login"><h3>Member login</h3><p class="muted">ID number and password</p></a><a href="#panel-login"><h3>Panel login</h3><p class="muted">Panelists and admin</p></a></div>`;
+};
+function loginPage(pg, panel) {
+  let isNew = false;
   const draw = () => {
-    const isL = loginMode === "login";
-    pg.innerHTML = `<header class="ph"><h2>${isL ? "Log in" : "Panelist account"}</h2><p class="lead">${isL ? "Members: use your ID number and password. Panelists and admin: use your email." : "First time? Create your password with the email the admin added for you."}</p></header>` + (isL
-      ? `<form id="lgF" class="form"><label>ID number or email<input name="key" required autocomplete="username"></label><label>Password<input name="pw" type="password" required autocomplete="current-password"></label><button class="btn primary">Log in</button><a href="#forgot" class="lnk">Forgot password?</a><p id="lgMsg"></p></form>
-         <button class="btn ghost" id="gBtn" type="button">Continue with Google (panelists &amp; admin)</button>
-         <p class="muted small">New member? <a class="lnk" href="#register">Register</a> · New panelist? <a class="lnk" href="#" id="toNew">Create account</a></p>`
-      : `<form id="lgF" class="form"><label>Email<input name="key" type="email" required></label><label>New password (min 8)<input name="pw" type="password" minlength="8" required></label><label>Confirm password<input name="pw2" type="password" required></label><button class="btn primary">Create account</button><p id="lgMsg"></p></form><p class="muted small"><a class="lnk" href="#" id="toLogin">Back to log in</a></p>`);
+    pg.innerHTML = `<header class="ph"><h2>${isNew ? "Create panelist account" : panel ? "Panel login" : "Member login"}</h2><p class="lead">${isNew ? "Use the email the admin added for you." : panel ? "For panelists and admin." : "Use your ID number and password."}</p></header>
+    <form class="form lgF">${isNew
+      ? `<label>Email<input name="key" type="email" required></label><label>New password (min 8)<input name="pw" type="password" minlength="8" required></label><label>Confirm password<input name="pw2" type="password" required></label><button class="btn primary">Create account</button>`
+      : `<label>${panel ? "Email" : "ID number or email"}<input name="key" ${panel ? 'type="email"' : ""} required autocomplete="username"></label><label>Password<input name="pw" type="password" required autocomplete="current-password"></label><button class="btn primary">Log in</button><a href="#forgot" class="lnk">Forgot password?</a>`}<p class="lgMsg"></p></form>
+    ${!panel ? `<p class="muted small">New member? <a class="lnk" href="#register">Register</a></p>`
+      : isNew ? `<p class="muted small"><a class="lnk toggle" href="#">Back to log in</a></p>`
+      : `<button class="btn ghost gBtn" type="button">Continue with Google</button><p class="muted small">New panelist? <a class="lnk toggle" href="#">Create account</a></p>`}`;
+    const say = (t, c) => { $(".lgMsg", pg).innerHTML = `<span class="msg ${c || ""}">${esc(t)}</span>`; };
     const finish = async user => {
       await waitFor(() => authState.settled && authState.user && authState.user.uid === user.uid, 8000);
-      if (authState.role) { authBusy = false; return go(authState.role + "-home"); }
-      const why = authState.pending === "verify" ? "We sent a verification link to your email. Open it, then log in again." : authState.pending === "rejected" ? "Your request was not approved. Please contact a panelist." : authState.pending ? "Your registration is still waiting for approval." : "This email is not added as a panelist yet. Please ask the admin to add it, then log in again.";
-      const wait = authState.pending === "pending" || authState.pending === "verify"; await signOut(auth); msg("#lgMsg", why, wait ? "" : "err"); setTimeout(() => { authBusy = false; }, 900);
+      if (authState.role) { authBusy = false; if (authState.role === "m") moveToOwnEmail(user); return go(authState.role + "-home"); }
+      const why = authState.pending === "verify" ? "We sent a verification link to your email. Open it, then log in again." : authState.pending === "rejected" ? "Your request was not approved. Please contact a panelist." : authState.pending ? "Your registration is still waiting for approval." : "No member or panelist access found for this account.";
+      const wait = authState.pending === "pending" || authState.pending === "verify"; await signOut(auth); say(why, wait ? "" : "err"); setTimeout(() => { authBusy = false; }, 900);
     };
-    const run = async fn => { if (Date.now() < thr.until) return msg("#lgMsg", `Too many tries. Please wait ${Math.ceil((thr.until - Date.now()) / 1000)} seconds.`, "err"); authBusy = true; msg("#lgMsg", "Please wait…"); try { const u = (await fn()).user; thr.n = 0; await finish(u); } catch (er) { authBusy = false; if (++thr.n >= 5) thr.until = Date.now() + Math.min(30 * (thr.n - 4), 600) * 1000; msg("#lgMsg", eMsg(er), "err"); } };
-    $("#lgF").onsubmit = e => {
+    const run = async fn => { if (Date.now() < thr.until) return say(`Too many tries. Please wait ${Math.ceil((thr.until - Date.now()) / 1000)} seconds.`, "err"); authBusy = true; say("Please wait…"); try { const u = (await fn()).user; thr.n = 0; await finish(u); } catch (er) { authBusy = false; if (++thr.n >= 5) thr.until = Date.now() + Math.min(30 * (thr.n - 4), 600) * 1000; say(eMsg(er), "err"); } };
+    $(".lgF", pg).onsubmit = e => {
       e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)), key = d.key.trim().toLowerCase();
-      if (!isL) { if (d.pw !== d.pw2) return msg("#lgMsg", "Passwords do not match.", "err"); if (!strongPw(d.pw)) return msg("#lgMsg", PW_HINT, "err"); return run(() => createUserWithEmailAndPassword(auth, key, d.pw)); }
-      run(() => signInWithEmailAndPassword(auth, key.includes("@") ? key : authEmail(key), d.pw));
+      if (isNew) { if (d.pw !== d.pw2) return say("Passwords do not match.", "err"); if (!strongPw(d.pw)) return say(PW_HINT, "err"); return run(() => createUserWithEmailAndPassword(auth, key, d.pw)); }
+      run(() => signInKey(key, d.pw));
     };
-    if ($("#gBtn")) $("#gBtn").onclick = () => run(() => signInWithPopup(auth, new GoogleAuthProvider()));
-    if ($("#toNew")) $("#toNew").onclick = e => { e.preventDefault(); loginMode = "new"; draw(); };
-    if ($("#toLogin")) $("#toLogin").onclick = e => { e.preventDefault(); loginMode = "login"; draw(); };
+    if ($(".gBtn", pg)) $(".gBtn", pg).onclick = () => run(() => signInWithPopup(auth, new GoogleAuthProvider()));
+    if ($(".toggle", pg)) $(".toggle", pg).onclick = e => { e.preventDefault(); isNew = !isNew; draw(); };
   };
   draw();
-};
+}
+R["member-login"] = pg => loginPage(pg, false);
+R["panel-login"] = pg => loginPage(pg, true);
 R.forgot = pg => {
-  pg.innerHTML = `<header class="ph"><h2>Reset password</h2><p class="lead">Panelists and admin: enter your email, and a reset link is sent to it. Members: enter your ID number. The link goes to the club email inbox and a panelist will forward it to you.</p></header>
+  pg.innerHTML = `<header class="ph"><h2>Reset password</h2><p class="lead">Enter your ID number or email. The reset link goes to your email.</p></header>
   <form id="fF" class="form"><label>ID number or email<input name="key" required></label><button class="btn primary">Send reset link</button><p id="fM"></p></form>
-  <div class="panel"><h3>Need help faster?</h3><p class="muted">Contact a panelist. They can forward the link to you.</p><a class="btn ghost sm" href="#contact">Contact</a></div>`;
+  <div class="panel"><h3>No email received?</h3><p class="muted">Check the spam folder, or contact a panelist.</p><a class="btn ghost sm" href="#contact">Contact</a></div>`;
   $("#fF").onsubmit = async e => {
-    e.preventDefault(); const key = new FormData(e.target).get("key").trim().toLowerCase(), isMail = key.includes("@");
-    try { await sendPasswordResetEmail(auth, isMail ? key : authEmail(key)); msg("#fM", isMail ? "Done. Check your email for the reset link." : "Done. The link was sent to the club email. Ask a panelist to forward it to you.", "ok"); }
-    catch (er) { msg("#fM", eMsg(er), "err"); }
+    e.preventDefault(); const key = new FormData(e.target).get("key").trim().toLowerCase();
+    msg("#fM", "Please wait…");
+    try {
+      if (key.includes("@")) { await sendPasswordResetEmail(auth, key); return msg("#fM", "If an account exists for this email, a reset link was sent. Check inbox and spam.", "ok"); }
+      const L = await loginDoc(key);
+      if (L) await sendPasswordResetEmail(auth, L.email);
+      if (!L || !L.ready) await sendPasswordResetEmail(auth, authEmail(key)).catch(er => { if (!L) throw er; });
+      msg("#fM", L && L.ready ? `Reset link sent to ${maskMail(L.email)}. Check inbox and spam.` : "This is an older account, so the link went to the club email. Ask a panelist to forward it.", "ok");
+    } catch (er) { msg("#fM", eMsg(er), "err"); }
   };
 };
 
@@ -345,15 +509,16 @@ R["p-home"] = pg => {
   const posts = db.get("notices").slice().reverse(), hr = new Date().getHours(), g = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
   pg.innerHTML = `<div class="phead"><div><small class="muted">${g}</small><h2>${esc(p.name)}</h2><span class="chip">${esc(p.post)}</span></div><button class="bell" id="bell" aria-label="Notifications">${ic("bell")}${un ? `<b>${un}</b>` : ""}</button></div>
   <div class="panel" id="nl" hidden><h3>Notifications</h3>${N.length ? N.slice(0, 30).map(x => `<p class="msg ${x.read ? "" : "new"}"><b>${{ apply: "New request", joined: "New member", comment: "New comment" }[x.type] || "Update"}</b><br>${esc(x.text)} <small class="muted">${ago(x.at)}</small></p>`).join("") : '<p class="muted">Nothing yet. New applications and comments will appear here.</p>'}</div>
-  ${authState.admin ? `<div class="panel"><h3>Registration: ${regOpen() ? "OPEN" : "CLOSED"}</h3><p class="muted small">Control whether new students can register.</p><button class="btn primary sm" id="regT">${regOpen() ? "Close registration" : "Open registration"}</button></div>` : ""}
   <div class="panel accent"><h3>Your role</h3><p>${ROLE[p.post] || "You help lead SSACITC and support its members."}</p>${dutyHtml(p)}</div>
   <div class="stats"><div><b>${pend.length}</b><span>Pending requests</span></div><div><b>${ms.filter(m => m.status === "approved").length}</b><span>Members</span></div><div><b>${posts.length}</b><span>Posts</span></div></div>
   <h3 class="sh">Quick actions</h3>
   <div class="qa">${qactHtml(pend.length)}</div>
+  ${authState.admin ? `<div class="admin-home-controls"><div class="panel"><div class="row2"><div><span class="kick">SITE MANAGEMENT</span><h3>Registration control</h3><p class="muted small">${regOpen() ? "New student registrations are open." : "New student registrations are closed."}</p></div><span class="chip ${regOpen() ? "" : "off"}">${regOpen() ? "OPEN" : "CLOSED"}</span></div><button class="btn ${regOpen() ? "ghost" : "primary"} sm" id="regT">${regOpen() ? "Close registration" : "Open registration"}</button></div><div id="adminApplicationSettings"></div><a class="btn ghost sm" href="#p-events">Manage upcoming events</a></div>` : ""}
   <div class="panel"><h3>Waiting for review</h3>${pend.length ? pend.slice(0, 3).map(m => `<a class="mp" href="#p-requests"><b>${esc(m.name)}</b><small class="muted">Class ${esc(m.cls)} · wants to learn ${esc(m.learn)} · ${ago(m.at)}</small></a>`).join("") + (pend.length > 3 ? `<small class="muted">+${pend.length - 3} more</small>` : "") : '<p class="muted">No pending requests right now. New registrations will show up here.</p>'}</div>
   <div class="panel"><h3>Latest posts</h3>${posts.slice(0, 2).map(n => `<a class="mp" href="#p-feed"><b>${esc(n.title)}</b><small class="muted">${esc(n.byName)} · ${n.likes.length} likes · ${n.comments.length} comments · ${ago(n.at)}</small></a>`).join("") || '<p class="muted">No posts yet. Publish the first notice to start the club feed.</p>'}</div>
   <div class="panel"><h3>How the panelist panel works</h3><ol class="how"><li><b>Add members.</b> Enter the ID, name, roll, section and mobile of every student who bought the club form. When they register with the same ID, they can log in at once.</li><li><b>Review requests.</b> If an ID is not in the list, the request comes to you. Accept or reject it. Every decision is saved in History.</li><li><b>Publish notices and posts.</b> A notice uses the official club format and can be saved as a PDF. A post goes to the feed, where members can like, comment and share.</li><li><b>Keep the feed alive.</b> Reply to comments and post regularly so members stay interested.</li><li><b>Keep your profile ready.</b> Add a photo and a short bio so members know who you are.</li></ol></div>`;
-  if ($("#regT")) $("#regT").onclick = () => { const S = db.get("settings").filter(x => x.id !== "reg"); S.push({ id: "reg", open: !regOpen() }); db.set("settings", S); toast(regOpen() ? "Registration opened" : "Registration closed"); R["p-home"](pg); };
+  if (typeof renderAdminApplicationSettings === "function" && $("#adminApplicationSettings")) renderAdminApplicationSettings($("#adminApplicationSettings"));
+  if ($("#regT")) $("#regT").onclick = async () => { const open = !regOpen(); const item={id:"reg",open,updatedAt:Date.now(),updatedBy:authState.user.email}; try { await setDoc(doc(fs,"settings","reg"), item, {merge:true}); cache.settings=[...db.get("settings").filter(x=>x.id!=="reg"),item]; toast(open ? "Registration opened" : "Registration closed"); R["p-home"](pg); } catch(e){ fail(e); } };
   $("#bell").onclick = () => { const l = $("#nl"); l.hidden = !l.hidden; if (!l.hidden) { const A = db.get("notifs"); A.forEach(x => { if (x.to === "p") x.read = true; }); db.set("notifs", A); const b = $("#bell b"); if (b) b.remove(); } };
 };
 // ---------- official notices ----------
@@ -459,15 +624,17 @@ R["p-me"] = pg => {
   <h2>${esc(p.name)}</h2><p><span class="chip">${esc(p.post)}</span> <span class="chip alt">ID ${esc(p.pid || p.cid || "")}</span></p>
   <p class="muted bio">${mt.bio ? esc(mt.bio) : "Add a short bio so members know you."}</p></div>
   <div class="stats four"><div><b>${mine.length}</b><span>Posts</span></div><div><b>${likes}</b><span>Likes</span></div><div><b>${cms}</b><span>Comments</span></div><div><b>${appr}</b><span>Approved</span></div></div>
-  ${editP ? `<form id="eF" class="panel form"><h3>Edit profile</h3><label>Bio<textarea name="bio" rows="3" maxlength="160">${esc(mt.bio)}</textarea></label><div class="two"><label>Phone / WhatsApp<input name="phone" value="${esc(mt.phone)}"></label><label>Facebook link<input name="fb" value="${esc(mt.fb)}" placeholder="https://"></label></div><label>Skills (comma separated)<input name="skills" value="${esc(mt.skills)}" placeholder="Web, Python, Design"></label><div class="btns row"><button class="btn primary">Save</button><button type="button" class="btn ghost" id="eC">Cancel</button></div></form>`
-  : `<div class="panel"><div class="row3"><h3>Details</h3><button class="btn ghost sm" id="eB">Edit</button></div><dl class="kv"><dt>Role</dt><dd>${esc(p.post)}</dd><dt>Panelist ID</dt><dd>${esc(p.pid || p.cid || "")}</dd><dt>Phone</dt><dd>${esc(mt.phone || "—")}</dd><dt>Facebook</dt><dd>${mt.fb ? `<a class="lnk" href="${esc(mt.fb)}" target="_blank" rel="noopener">Open profile</a>` : "—"}</dd></dl>${skills.length ? `<p>${skills.map(x => `<span class="chip">${esc(x)}</span>`).join(" ")}</p>` : ""}</div>`}
+  ${editP ? `<form id="eF" class="panel form"><h3>Edit profile</h3><label>Bio<textarea name="bio" rows="3" maxlength="300">${esc(mt.bio)}</textarea></label><label>What I do for SSACITC<textarea name="contribution" rows="4" maxlength="700">${esc(mt.contribution || "")}</textarea></label><div class="two"><label>Public email<input name="email" type="email" value="${esc(mt.email || authState.user.email || "")}" required></label><label>Phone / WhatsApp<input name="phone" value="${esc(mt.phone)}"></label></div>${socInputs(mt)}<label>Skills (comma separated)<input name="skills" value="${esc(mt.skills)}" placeholder="Web, Python, Design"></label><div class="btns row"><button class="btn primary">Save</button><button type="button" class="btn ghost" id="eC">Cancel</button></div></form>`
+  : `<div class="panel"><div class="row3"><h3>Details</h3><button class="btn ghost sm" id="eB">Edit</button></div><dl class="kv"><dt>Role</dt><dd>${esc(p.post)}</dd><dt>Panelist ID</dt><dd>${esc(p.pid || p.cid || "")}</dd><dt>Public email</dt><dd>${esc(mt.email || authState.user.email || "—")}</dd><dt>Phone</dt><dd>${esc(mt.phone || "—")}</dd></dl>${mt.contribution ? `<p class="muted small"><b>Contribution:</b> ${esc(mt.contribution)}</p>` : ""}${socialsHtml(mt) ? `<div class="socs">${socialsHtml(mt)}</div>` : '<p class="muted small">Add your Facebook, Instagram, YouTube and X links with Edit.</p>'}${skills.length ? `<p>${skills.map(x => `<span class="chip">${esc(x)}</span>`).join(" ")}</p>` : ""}</div>`}
   <div class="panel"><h3>My work</h3><p class="muted">${ROLE[p.post] || "You help lead SSACITC."}</p>${dutyHtml(p)}</div>
   <div class="panel"><h3>My recent posts</h3>${mine.length ? mine.slice(-3).reverse().map(n => `<a class="mp" href="#p-feed"><b>${esc(n.title)}</b><small class="muted">${n.likes.length} likes · ${n.comments.length} comments · ${ago(n.at)}</small></a>`).join("") : '<p class="muted">You have not posted yet.</p>'}<div class="btns row"><a class="btn primary sm" href="#p-post">New notice</a></div></div>
+  <div id="panelApplicationsArea"></div>
   <div class="panel"><h3>Change password</h3><form id="pwF" class="cf"><input name="pw" type="password" minlength="8" placeholder="New password (min 8)" required><button class="btn ghost sm">Update</button></form></div>
   <button class="btn ghost" id="lo">${ic("logout")} Log out</button>`;
   $("#phIn").onchange = async e => { const f = e.target.files[0]; if (f) { save({ photo: await imgPng(f, 400), pop: false }); R["p-me"](pg); } };
+  if (typeof renderApplicationArea === "function") renderApplicationArea(pg.querySelector("#panelApplicationsArea"), "panelist");
   if (editP) {
-    $("#eF").onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)), fb = d.fb.trim(); save({ bio: d.bio.trim(), phone: d.phone.trim(), fb: /^https?:\/\//i.test(fb) ? fb : "", skills: d.skills.trim() }); editP = false; toast("Profile saved"); R["p-me"](pg); };
+    $("#eF").onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)), fb = d.fb.trim(); save({ bio: d.bio.trim(), contribution: d.contribution.trim(), email: d.email.trim().toLowerCase(), phone: d.phone.trim(), fb: cleanUrl(d.fb), ig: cleanUrl(d.ig), yt: cleanUrl(d.yt), tw: cleanUrl(d.tw), skills: d.skills.trim() }); editP = false; toast("Profile saved"); R["p-me"](pg); };
     $("#eC").onclick = () => { editP = false; R["p-me"](pg); };
   } else $("#eB").onclick = () => { editP = true; R["p-me"](pg); };
   $("#pwF").onsubmit = async e => { e.preventDefault(); const f = e.target; if (!strongPw(f.pw.value)) return toast(PW_HINT); try { await updatePassword(auth.currentUser, f.pw.value); f.reset(); toast("Password updated"); } catch (er) { toast(er.code === "auth/requires-recent-login" ? "Please log out, log in again, then change it." : "Could not change it."); } };
@@ -543,27 +710,31 @@ const amt = r => parseFloat(String(r.amount || "").replace(/[^\d.]/g, "")) || 0;
 const taka = n => "৳" + Math.round(n).toLocaleString("en-US");
 const todayStr = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const byName = (a, b) => String(a.name).localeCompare(String(b.name));
-const grp = p => p.group || (p.post === "Moderator" ? "teacher" : p.post === "Executive" ? "executive" : "organizer");
+const grp = p => p.group || (p.post === "Moderator" ? "teacher" : /^(chief )?executive/i.test(p.post) ? "executive" : "organizer");
 const GORD = { teacher: 0, executive: 1, organizer: 2 };
 const GNAME = { teacher: "Teacher", executive: "Executive", organizer: "Organizer" };
 
 // ---------- community: teachers, executives, organizers ----------
-R.committee = () => {
-  const all = committeeList().slice().sort(byRank), by = g => all.filter(p => grp(p) === g);
-  const card = (z, d, term) => p => `<div class="mem card s${z}">${popPh(p, d, true)}<h3>${esc(p.name)}</h3><p>${esc(p.post)}</p>${term && p.term ? `<small class="term">${esc(p.term)}</small>` : ""}</div>`;
-  const T = by("teacher"), E = by("executive"), O = by("organizer"), cur = O.filter(p => !p.old), old = O.filter(p => p.old);
-  const pres = cur.filter(p => p.post === "President"), gs = cur.filter(p => p.post === "General Secretary"), rest = cur.filter(p => p.post !== "President" && p.post !== "General Secretary");
-  $("#comList").innerHTML = `<h3 class="ptitle">Teachers</h3>${T.length ? `<div class="c3">${T.map(card(88, 84)).join("")}</div>` : '<p class="muted">Teachers (moderators) will be added soon.</p>'}
-  <h3 class="ptitle">Executive</h3>${E.length ? `<div class="c3">${E.map(card(88, 84)).join("")}</div>` : '<p class="muted">Executives will be added soon.</p>'}
-  <h3 class="ptitle">Organizers · Current panel</h3><div class="c1">${pres.map(card(170, 120, 1)).join("")}</div><div class="c2">${gs.map(card(124, 104, 1)).join("")}</div><div class="c3">${rest.map(card(88, 84, 1)).join("")}</div>${cur.length ? "" : '<p class="muted">The current panel will be added soon.</p>'}
-  <h3 class="ptitle">Organizers · Old panel</h3>${old.length ? `<div class="c3 old">${old.map(card(88, 84, 1)).join("")}</div>` : '<p class="muted">Past panelists will be added here.</p>'}`;
+let panelProfileId = null;
+const bigCard = (p, cls = "", size = 210) => `<div class="pcard${cls}" data-panel-id="${esc(p.id)}" role="button" tabindex="0" aria-label="Open profile of ${esc(p.name)}">${popPh(p, size, true)}<h3>${esc(p.name)}</h3><span class="role">${esc(p.post)}</span>${p.term ? `<small class="term">${esc(p.term)}</small>` : ""}<p class="muted small">Tap to view profile &amp; contributions</p></div>`;
+const panelPage = (pg, title, lead, groups) => {
+  const all = committeeList().slice().sort(byRank).filter(p => groups.includes(grp(p)));
+  const rk = p => p.post === "President" ? 0 : p.post === "General Secretary" ? 1 : 2, cur = all.filter(p => !p.old).sort((a, b) => rk(a) - rk(b)), old = all.filter(p => p.old), grid = (L, c) => `<div class="pgrid${c ? " old" : ""}">${L.map(p => !c && p.post === "President" ? bigCard(p, " pres", 280) : !c && p.post === "General Secretary" ? bigCard(p, " gs", 240) : bigCard(p)).join("")}</div>`;
+  pg.innerHTML = `<header class="ph"><h2>${title}</h2><p class="lead">${lead}</p></header>` + (all.length
+    ? (cur.length ? grid(cur) : "") + (old.length ? `<h3 class="ptitle">Old panel</h3>${grid(old, 1)}` : "")
+    : '<p class="muted">Members will be added here soon.</p>');
+  const openProfile = e => { const c=e.target.closest("[data-panel-id]"); if(!c || e.target.closest("a,button")) return; panelProfileId=c.dataset.panelId; go("panel-profile"); };
+  pg.onclick=openProfile; pg.onkeydown=e=>{if((e.key==="Enter"||e.key===" ")&&e.target.closest("[data-panel-id]")){e.preventDefault();openProfile(e);}};
 };
+R.teachers = pg => panelPage(pg, "Teachers’ Panel", "Our teachers and moderators.", ["teacher"]);
+R.executive = pg => panelPage(pg, "Executive Panel", "Our executives and chief executive.", ["executive"]);
+R.organizing = pg => panelPage(pg, "Organizing Panel", "The organizers who run SSACITC.", ["organizer"]);
 R["p-committee"] = pg => {
   const C = db.get("committee").sort((a, b) => (GORD[grp(a)] - GORD[grp(b)]) || (!!a.old - !!b.old) || byRank(a, b)), S = db.get("staff"), sf = id => S.find(x => x.cid === id) || {};
   const form = p => { const g = p ? grp(p) : "organizer", pm = p ? (sf(p.id).perms || (g === "organizer" ? PERM_DEF[p.post] || [] : [])) : [];
     return `<form id="cF" class="panel form"><h3>${p ? "Edit person" : "Add person"}</h3><label>Name<input name="name" required maxlength="80" value="${esc(p && p.name)}"></label><label>Post<input name="post" list="posts" required maxlength="60" value="${esc(p && p.post)}"></label><datalist id="posts">${RANK.map(r => `<option value="${r}">`).join("")}</datalist>
     <label>Group<select name="group">${Object.keys(GNAME).map(k => `<option value="${k}" ${g === k ? "selected" : ""}>${GNAME[k]}${k === "teacher" ? " (moderator)" : k === "organizer" ? " (panelist, has sessions)" : ""}</option>`).join("")}</select></label>
-    <label>Login email (only if this person must log in)<input name="email" type="email" value="${esc(sf(p && p.id).email)}" placeholder="name@gmail.com"></label>
+    ${socInputs(p)}<label>Login email (only if this person must log in)<input name="email" type="email" value="${esc(sf(p && p.id).email)}" placeholder="name@gmail.com"></label>
     <label class="file">${ic("camera")} ${p && p.photo ? "Change photo" : "Add photo"}<input type="file" accept="image/*" hidden id="cPh"></label><img id="cPv" class="prev" hidden alt="">
     <div class="two"><label>Panel (organizers only)<select name="panel"><option value="cur" ${p && p.old ? "" : "selected"}>Current panel</option><option value="old" ${p && p.old ? "selected" : ""}>Old panel</option></select></label><label>Session / year (organizers only)<input name="term" maxlength="30" value="${esc(p && p.term)}" placeholder="e.g. 2023–2024"></label></div>
     <h3 class="sh">What this person can do on the site</h3><label class="chk"><input type="checkbox" name="perm" value="all" ${pm.includes("all") ? "checked" : ""}> Everything (President / General Secretary)</label>${ALLP.map(k => `<label class="chk"><input type="checkbox" name="perm" value="${k}" ${pm.includes(k) ? "checked" : ""}> ${PERM_LABEL[k]}</label>`).join("")}
@@ -581,8 +752,8 @@ R["p-committee"] = pg => {
   if ($("#cF")) $("#cF").onsubmit = e => {
     e.preventDefault(); const fd = new FormData(e.target), d = Object.fromEntries(fd), perms = fd.getAll("perm").filter(k => k === "all" || ALLP.includes(k)), A = db.get("committee");
     const it = cEdit === "new" ? { id: "p" + Date.now().toString(36), pid: "SSAC-P" + String(A.length + 1).padStart(2, "0") } : A.find(x => x.id === cEdit);
-    it.name = d.name.trim(); it.post = d.post.trim(); it.group = GNAME[d.group] ? d.group : "organizer"; it.old = it.group === "organizer" && d.panel === "old"; it.term = it.group === "organizer" ? (d.term || "").trim() : ""; if (cPhoto) it.photo = cPhoto; if (cEdit === "new") A.push(it); db.set("committee", A);
-    const em = d.email.trim().toLowerCase(), M = db.get("staff").filter(x => x.cid !== it.id); if (em) M.push({ id: em, email: em, cid: it.id, perms: perms.includes("all") ? ["all"] : perms }); db.set("staff", M);
+    it.name = d.name.trim(); it.fb = cleanUrl(d.fb); it.ig = cleanUrl(d.ig); it.yt = cleanUrl(d.yt); it.tw = cleanUrl(d.tw); it.post = d.post.trim(); it.group = GNAME[d.group] ? d.group : "organizer"; it.old = it.group === "organizer" && d.panel === "old"; it.term = it.group === "organizer" ? (d.term || "").trim() : ""; if (cPhoto) it.photo = cPhoto; if (cEdit === "new") A.push(it); db.set("committee", A);
+    const em = d.email.trim().toLowerCase(), M = db.get("staff").filter(x => x.cid !== it.id); it.email = em || it.email || ""; db.set("committee", A); if (em) M.push({ id: em, email: em, cid: it.id, perms: perms.includes("all") ? ["all"] : perms }); db.set("staff", M);
     cEdit = null; cPhoto = null; toast("Saved"); redraw();
   };
   pg.onclick = e => {
@@ -601,7 +772,32 @@ const paintV = el => {
   if (el.dataset.sig === sig) return; el.dataset.sig = sig;
   el.innerHTML = L.length ? `<h3 class="sh">Videos</h3><div class="vgrid">${L.map(vCard).join("")}</div>` : "";
 };
-const paintAll = () => $$("[data-vp]").forEach(paintV);
+const paintHome = () => {
+  const stats = $("#homeStats"), work = $("#homeWorkCards"), upcoming = $("#homeUpcoming"), spotlight = $("#homeSpotlight"), empty = $("#homeVideoEmpty");
+  if (!stats || !work || !upcoming || !spotlight) return;
+  const approved = members().filter(m => m.status === "approved").length;
+  const projects = db.get("projects").slice().sort((a,b) => (b.at || 0) - (a.at || 0));
+  const events = db.get("events").slice().sort((a,b) => String(a.date||"").localeCompare(String(b.date||"")));
+  const workshopCount = events.filter(e => e.kind === "Workshop").length;
+  const publicStat = db.get("publicStats").find(x => x.id === "main") || {};
+  const statsValue = { id:"main", members:approved, projects:projects.length, workshops:workshopCount, updatedAt:Date.now() };
+  if (authState.admin && (publicStat.members !== approved || publicStat.projects !== projects.length || publicStat.workshops !== workshopCount)) {
+    cache.publicStats = [statsValue]; setDoc(doc(fs,"publicStats","main"),statsValue,{merge:true}).catch(()=>{});
+  }
+  const shownMembers = Number.isFinite(publicStat.members) ? publicStat.members : (authState.admin ? approved : null);
+  const badge = $("#heroBadgeTxt");
+  if (badge) badge.textContent = shownMembers > 0 ? `SINCE 2023 · ${shownMembers} MEMBERS` : "SINCE 2023 · STUDENT-LED TECH COMMUNITY";
+  stats.innerHTML = `<div><b>${Number.isFinite(publicStat.members) ? publicStat.members : (authState.admin ? approved : "—")}</b><span>Active members</span></div><div><b>${Number.isFinite(publicStat.projects) ? publicStat.projects : projects.length}</b><span>Shared projects</span></div><div><b>${Number.isFinite(publicStat.workshops) ? publicStat.workshops : (authState.admin ? workshopCount : "—")}</b><span>Workshops</span></div>`;
+  const projectCards = projects.slice(0,2).map(p => `<article class="home-work-card project-work">${p.photo ? `<img class="home-project-photo" src="${esc(sImg(p.photo))}" alt="${esc(p.title)}" loading="lazy">` : `<span class="home-work-icon">${ic("code")}</span>`}<small class="eyebrow">STUDENT PROJECT</small><h3>${esc(p.title)}</h3><p>${esc(p.summary || "A project shared by an SSACITC member.")}</p>${okUrl(p.link) ? `<a class="lnk" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">View project →</a>` : ""}</article>`).join("");
+  work.innerHTML = `<article class="home-work-card workshop-work"><span class="home-work-icon">${ic("brain")}</span><small class="eyebrow">LEARN BY DOING</small><h3>Workshops &amp; build sessions</h3><p>Practical sessions in coding, AI, robotics and digital creativity. Confirmed schedules are shared through club notices.</p><a class="lnk" href="#events">Explore activities →</a></article>${projectCards || `<article class="home-work-card"><span class="home-work-icon">${ic("code")}</span><small class="eyebrow">PROJECT SHOWCASE</small><h3>Student projects</h3><p>Member-built websites, apps, robots and designs will appear here as they are approved and published.</p><a class="lnk" href="#projects">Explore projects →</a></article>`}<article class="home-work-card video-work"><span class="home-work-icon">${ic("video")}</span><small class="eyebrow">WATCH &amp; LEARN</small><h3>Video learning</h3><p>Admin-selected tutorials, including beginner-friendly explainers such as “What is Web Development”.</p><a class="lnk" href="#events">Explore learning activities →</a></article>`;
+  const today = new Date();
+  const next = events.filter(e => e.date && new Date(e.date + "T23:59:59") >= today).sort((a,b) => String(a.date).localeCompare(String(b.date)))[0];
+  upcoming.innerHTML = next ? `<span class="eyebrow">UP NEXT · ${esc(next.kind || "CLUB EVENT")}</span><h2>${esc(next.title)}</h2><p class="home-event-date">${new Date(next.date + "T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})} · ${esc(next.time)}</p><p><b>Venue:</b> ${esc(next.venue)}</p><p>${esc(next.desc || "Join us for this SSACITC activity.")}</p><a class="btn primary sm" href="#events">Explore activities</a>` : `<span class="eyebrow">UP NEXT</span><h2>Something exciting is in the works.</h2><p class="muted">No upcoming event has been announced yet. The next confirmed date, time and venue will appear here after the Admin publishes an event.</p><a class="btn ghost sm" href="#events">Explore activities</a>`;
+  const leaders = committeeList().filter(p => !p.old && p.post !== "Moderator").slice().sort(byRank).slice(0,3);
+  spotlight.innerHTML = leaders.length ? leaders.map(p => `<a class="home-spot-person" href="#${p.group === "teacher" ? "teachers" : p.group === "executive" ? "executive" : "organizing"}">${p.photo ? `<img src="${esc(sImg(p.photo))}" alt="${esc(p.name)}" loading="lazy">` : `<span class="home-spot-initial">${esc(ini(p.name))}</span>`}<span><b>${esc(p.name)}</b><small>${esc(p.post)}</small><em>${esc((ROLE[p.post] || "Supports club learning and activities.").split(".")[0])}.</em></span></a>`).join("") : `<p class="muted">Committee profiles will appear here when published.</p>`;
+  if (empty) empty.hidden = db.get("videos").some(v => v.page === "home");
+};
+const paintAll = () => { $$ ("[data-vp]").forEach(paintV); paintHome(); };
 const playV = m => {
   const v = db.get("videos").find(x => x.id === m.closest(".vcard").dataset.v); if (!v || m.classList.contains("on")) return;
   m.innerHTML = v.kind === "yt" ? `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.yt)}?autoplay=1&rel=0" title="${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>` : `<video controls autoplay playsinline preload="metadata" src="${esc(v.url)}"></video>`;
@@ -617,48 +813,46 @@ const frameOf = (src, cors) => new Promise((res, rej) => {
   v.onseeked = () => { clearTimeout(t); try { const w = v.videoWidth || 640, h = v.videoHeight || 360, k = Math.min(1, 640 / w), c = document.createElement("canvas"); c.width = w * k; c.height = h * k; c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", .72)); } catch (er) { rej(er); } };
   v.src = src;
 });
-async function uploadVideo(file, onp) {
-  const S = await import(FB + "firebase-storage.js"), st = S.getStorage(fbApp), task = S.uploadBytesResumable(S.ref(st, "videos/" + uid() + "_" + file.name.replace(/[^A-Za-z0-9._-]/g, "_")), file, { contentType: file.type });
-  await new Promise((ok, no) => task.on("state_changed", s => onp(Math.round(s.bytesTransferred / s.totalBytes * 100)), no, ok));
-  return S.getDownloadURL(task.snapshot.ref);
-}
-const VPG = [["about", "About page"], ["help", "Help (Contact page)"], ["contact", "Contact page"], ["events", "Activities page"], ["projects", "Projects page"], ["gallery", "Gallery page"]];
+const VPG = [["home", "Home page"], ["about", "About page"], ["help", "Help (Contact page)"], ["contact", "Contact page"], ["events", "Activities page"], ["projects", "Projects page"], ["gallery", "Gallery page"]];
 R["p-videos"] = pg => {
   const L = db.get("videos").sort((a, b) => b.at - a.at); let th = "";
-  pg.innerHTML = `<header class="ph"><h2>Videos</h2><p class="lead">Add a video by link (YouTube or a direct video link)${authState.admin ? " or upload one from your device" : ""}. Choose the page that shows it. The thumbnail always shows, and the video plays on the same page.</p></header>
+  pg.innerHTML = `<header class="ph"><h2>Videos</h2><p class="lead">Add a video by link (YouTube or a direct video link). Choose Home page to feature a tutorial on the public homepage, or select another page. The thumbnail always shows, and the video plays on the same page.</p></header>
   <form id="vF" class="panel form"><label>Title<input name="title" required maxlength="100"></label><label>Description<textarea name="desc" rows="3" maxlength="400"></textarea></label><label>Show on<select name="page">${VPG.map(p => `<option value="${p[0]}">${p[1]}</option>`).join("")}</select></label>
-  <label>Source<select name="src" id="vSrc"><option value="link">Link (YouTube or video URL)</option>${authState.admin ? '<option value="file">Upload from device</option>' : ""}</select></label>
-  <label id="vUrlL">Video link<input name="url" placeholder="https://"></label><label id="vFileL" hidden>Video file (max 300 MB)<input type="file" accept="video/*" id="vFile"></label>
-  <label class="file">${ic("camera")} Thumbnail image (needed for direct links; optional for YouTube and uploads)<input type="file" accept="image/*" hidden id="vTh"></label><img id="vThv" class="prev" hidden alt="">
+  <label>Source<select name="src" id="vSrc"><option value="link">YouTube / video link</option></select></label>
+  <label id="vUrlL">Video link<input name="url" placeholder="https://"></label>
+  <label class="file">${ic("camera")} Thumbnail image (needed for direct links; optional for YouTube)<input type="file" accept="image/*" hidden id="vTh"></label><img id="vThv" class="prev" hidden alt="">
   <button class="btn primary">Add video</button><p id="vMsg"></p></form>
   <h3 class="sh">All videos (${L.length})</h3>${L.map(v => `<div class="row2 lrow"><span class="lp"><img class="vt" src="${thumbOf(v)}" alt=""><span><b>${esc(v.title)}</b><br><small class="muted">${esc((VPG.find(p => p[0] === v.page) || [0, v.page])[1])} · ${v.kind === "yt" ? "YouTube" : v.kind === "file" ? "Uploaded" : "Link"}</small></span></span><button data-d="${esc(v.id)}">Delete</button></div>`).join("") || '<p class="muted">No videos yet.</p>'}`;
-  $("#vSrc").onchange = e => { $("#vUrlL").hidden = e.target.value !== "link"; $("#vFileL").hidden = e.target.value !== "file"; };
+  $("#vSrc").onchange = e => { $("#vUrlL").hidden = e.target.value !== "link"; if ($("#vFileL")) $("#vFileL").hidden = e.target.value !== "file"; };
   $("#vTh").onchange = async e => { const f = e.target.files[0]; if (!f) return; th = await img(f, 640); const v = $("#vThv"); v.src = th; v.hidden = false; };
   $("#vF").onsubmit = async e => {
     e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)), btn = $("button.primary", e.target); btn.disabled = true; msg("#vMsg", "Please wait…");
     const v = { id: uid(), title: d.title.trim(), desc: (d.desc || "").trim(), page: VPG.some(p => p[0] === d.page) ? d.page : "about", at: Date.now(), by: curP().name };
     try {
-      if (d.src === "file") {
-        const f = $("#vFile").files[0]; if (!f || !/^video\//.test(f.type)) throw new Error("Choose a video file.");
-        if (f.size > 300 * 1048576) throw new Error("The video must be under 300 MB.");
-        v.kind = "file"; v.thumb = th; if (!v.thumb) { const u = URL.createObjectURL(f); try { v.thumb = await frameOf(u); } catch (er) { v.thumb = ""; } URL.revokeObjectURL(u); }
-        if (!v.thumb) throw new Error("Could not make a thumbnail. Please choose a thumbnail image.");
-        v.url = await uploadVideo(f, p => msg("#vMsg", "Uploading " + p + "%"));
-      } else {
+      {
         const u = d.url.trim(); if (!okUrl(u)) throw new Error("The link must start with https://");
         const y = ytId(u); v.url = u; if (y) { v.kind = "yt"; v.yt = y; } else { v.kind = "link"; v.thumb = th; if (!v.thumb) { try { v.thumb = await frameOf(u, true); } catch (er) { v.thumb = ""; } } if (!v.thumb) throw new Error("Please choose a thumbnail image for this link."); }
       }
       const A = db.get("videos"); A.push(v); db.set("videos", A); toast("Video added"); R["p-videos"](pg);
-    } catch (er) { btn.disabled = false; msg("#vMsg", er.code === "storage/unauthorized" ? "Upload is not allowed. Publish storage.rules in Firebase." : er.message || "Could not add the video.", "err"); }
+    } catch (er) { btn.disabled = false; msg("#vMsg", er.message || "Could not add the video.", "err"); }
   };
   pg.onclick = async e => {
-    const b = e.target.closest("[data-d]"); if (!b || !confirm("Delete this video?")) return; const v = db.get("videos").find(x => x.id === b.dataset.d);
-    if (v && v.kind === "file") { try { const S = await import(FB + "firebase-storage.js"); await S.deleteObject(S.ref(S.getStorage(fbApp), v.url)); } catch (er) { console.warn(er); } }
+    const b = e.target.closest("[data-d]"); if (!b || !confirm("Delete this video?")) return; 
     db.set("videos", db.get("videos").filter(x => x.id !== b.dataset.d)); R["p-videos"](pg);
   };
 };
 
 // ---------- projects ----------
+R["p-events"] = pg => {
+  if (!authState.admin) { pg.innerHTML = '<p class="muted">Admin access required.</p>'; return; }
+  const draw = () => {
+    const L = db.get("events").slice().sort((a,b) => String(a.date||"").localeCompare(String(b.date||"")));
+    pg.innerHTML = `<header class="ph"><h2>Upcoming events</h2><p class="lead">Add confirmed workshops, meetings and club events. Published details appear on the public homepage.</p></header><form id="eventForm" class="panel form"><label>Event title<input name="title" required maxlength="100" placeholder="e.g. Web Development Workshop"></label><div class="two"><label>Event type<select name="kind"><option>Workshop</option><option>Meeting</option><option>Competition</option><option>Orientation</option><option>Other</option></select></label><label>Date<input name="date" type="date" required></label></div><div class="two"><label>Time<input name="time" type="text" required maxlength="50" placeholder="e.g. 10:00 AM – 12:00 PM"></label><label>Venue<input name="venue" required maxlength="100" placeholder="e.g. School ICT Lab"></label></div><label>Details<textarea name="desc" rows="3" maxlength="500" placeholder="What will happen at this event?"></textarea></label><button class="btn primary">Publish event</button><p id="eventMsg" class="muted small"></p></form><h3 class="sh">Published events (${L.length})</h3>${L.map(e=>`<article class="application-card"><div class="row2"><b>${esc(e.title)}</b><span class="chip">${esc(e.kind)}</span></div><p class="muted small">${esc(e.date)} · ${esc(e.time)} · ${esc(e.venue)}</p><p>${esc(e.desc||"")}</p><button class="btn ghost sm" data-event-delete="${esc(e.id)}">Delete event</button></article>`).join("") || '<p class="muted">No events have been published yet.</p>'}`;
+    pg.querySelector("#eventForm").onsubmit = e => { e.preventDefault(); const d=Object.fromEntries(new FormData(e.currentTarget)); const A=db.get("events"); A.push({id:"event_"+uid(),title:d.title.trim(),kind:d.kind,date:d.date,time:d.time.trim(),venue:d.venue.trim(),desc:d.desc.trim(),createdAt:Date.now(),createdBy:authState.user.email}); db.set("events",A); toast("Event published"); draw(); paintHome(); };
+    pg.querySelectorAll("[data-event-delete]").forEach(b=>b.onclick=()=>{if(!confirm("Delete this event?"))return;db.set("events",db.get("events").filter(x=>x.id!==b.dataset.eventDelete));toast("Event deleted");draw();paintHome();});
+  }; draw();
+};
+
 R.projects = () => {
   const L = db.get("projects").sort((a, b) => b.at - a.at);
   $("#prList").innerHTML = L.length ? L.map(p => `<article class="proj">${sImg(p.photo) ? `<img class="evimg" loading="lazy" src="${sImg(p.photo)}" alt="${esc(p.title)}">` : `<div class="pic">${ic("imgp")}</div>`}<h3>${esc(p.title)}</h3><p>${esc(p.summary)}</p>${p.tech ? `<p class="tech">${esc(p.tech)}</p>` : ""}${okUrl(p.link) ? `<a class="lnk" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">View project</a>` : ""}</article>`).join("") : '<p class="muted">Projects will be added here soon.</p>';
@@ -705,8 +899,8 @@ R["p-qa"] = pg => {
 };
 
 // ---------- member: attendance and fees pages ----------
-const memStats = m => { const L = recsOf(m.id), a = L.filter(r => r.kind === "attendance"), f = L.filter(r => r.kind === "fee"), p = perf(L); return `<div class="stats"><div><b>${a.length ? Math.round(a.filter(r => r.ok).length / a.length * 100) + "%" : "—"}</b><span>Attendance</span></div><div><b>${taka(f.filter(r => !r.paid).reduce((s, r) => s + amt(r), 0))}</b><span>Fee due</span></div><div><b>${p === null ? "—" : p + "%"}</b><span>Performance</span></div></div>`; };
-const mCards = [["m-attend", "check", "Attendance", "Your presence, month by month"], ["m-fees", "cash", "Fees", "What you paid and what is due"], ["m-record", "file", "My record", "Tests, tasks and courses"], ["m-dept", "globe", "Department", "Updates and ranking"], ["m-notices", "file", "Notices", "Official club notices"], ["m-feed", "feed", "Club feed", "News from the panelists"], ["ranking", "trophy", "Ranking", "Top members by department"], ["m-profile", "user", "My profile", "Photo, progress and badges"], ["m-about", "globe", "About SSACITC", "Mission, vision and focus"], ["contact", "help", "Help & contact", "Ask a question"]];
+const memStats = m => { const L = recsOf(m.id), a = L.filter(r => r.kind === "attendance"), f = L.filter(r => r.kind === "fee"), p = perf(L); return `<div class="stats"><div><b>${a.length ? Math.round(a.filter(r => r.ok).length / a.length * 100) + "%" : "—"}</b><span>Attendance</span></div><div><b>${taka(feeRows(m).reduce((s, r) => s + r.due, 0))}</b><span>Fee due</span></div><div><b>${p === null ? "—" : p + "%"}</b><span>Performance</span></div></div>`; };
+const mCards = [["m-attend", "check", "Attendance", "Your presence, month by month"], ["m-attlist", "list", "Attendance list", "Who attended each day"], ["m-fees", "cash", "Fees", "What you paid and what is due"], ["m-record", "file", "My record", "Tests, tasks and courses"], ["m-dept", "globe", "Department", "Updates and ranking"], ["m-notices", "file", "Notices", "Official club notices"], ["m-feed", "feed", "Club feed", "News from the panelists"], ["ranking", "trophy", "Ranking", "Top members by department"], ["m-profile", "user", "My profile", "Photo, progress and badges"], ["m-about", "globe", "About SSACITC", "Mission, vision and focus"], ["contact", "help", "Help & contact", "Ask a question"]];
 R["m-attend"] = pg => {
   const m = curM(), A = recsOf(m.id).filter(r => r.kind === "attendance"), pre = A.filter(r => r.ok).length, pct = A.length ? Math.round(pre / A.length * 100) : null, by = {};
   A.forEach(r => { const k = (r.date || new Date(r.at).toISOString().slice(0, 10)).slice(0, 7); (by[k] = by[k] || []).push(r); });
@@ -727,7 +921,7 @@ const deptSel = (cur, name) => `<select name="${name}"><option value="all" ${cur
 R["p-attend"] = pg => {
   atDate = atDate || todayStr();
   const ms = members().filter(m => m.status === "approved" && (atDept === "all" || deptOf(m) === atDept)).sort(byName), recs = db.get("records").filter(r => r.kind === "attendance" && r.date === atDate), cur = id => recs.find(r => r.sid === id);
-  pg.innerHTML = `<header class="ph"><h2>Attendance</h2><p class="lead">Pick a date, mark each member Present or Absent, then save once. Saving the same date again updates it.</p></header>
+  pg.innerHTML = `<header class="ph"><h2>Attendance</h2><p class="lead">Pick a date, mark each member Present or Absent, then save once. Saving the same date again updates it.</p><div class="btns row"><a class="btn ghost sm" href="#p-scan">${ic("scan")} Scan QR cards</a><a class="btn ghost sm" href="#p-attlist">${ic("list")} Attendance list</a></div></header>
   <form id="aF" class="panel form"><div class="two"><label>Date<input type="date" name="date" value="${atDate}" required></label><label>Department${deptSel(atDept, "dept")}</label></div><label>Session title (optional)<input name="label" maxlength="60" placeholder="e.g. Coding session" value="${esc((recs[0] || {}).label || "")}"></label>
   <div class="btns row"><button type="button" class="btn ghost sm" id="allP">Mark all present</button></div>
   ${ms.map(m => { const c = cur(m.id); return `<div class="row2"><span><b>${esc(m.name)}</b><br><small class="muted">ID ${esc(m.sid)} · Class ${esc(m.cls)} · ${esc(m.learn)}</small></span><span class="seg"><label><input type="radio" name="a_${esc(m.id)}" value="1" ${c && c.ok ? "checked" : ""}> P</label><label><input type="radio" name="a_${esc(m.id)}" value="0" ${c && !c.ok ? "checked" : ""}> A</label></span></div>`; }).join("") || '<p class="muted">No members found.</p>'}
@@ -738,7 +932,7 @@ R["p-attend"] = pg => {
   $("#aF").onsubmit = e => {
     e.preventDefault(); const fd = new FormData(e.target), L = db.get("records"), me = curP(), lab = (fd.get("label") || "").trim(), when = new Date(atDate + "T12:00:00").getTime(); let n = 0;
     ms.forEach(m => { const v = fd.get("a_" + m.id); if (v === null) return; const ex = cur(m.id), r = { id: ex ? ex.id : `att_${atDate}_${m.id}`, sid: m.id, kind: "attendance", title: lab || fdate(atDate), label: lab, date: atDate, ok: v === "1", at: when, by: me.name }, i = L.findIndex(x => x.id === r.id); if (i < 0) L.push(r); else L[i] = r; n++; });
-    db.set("records", L); ms.forEach(m => syncRank(m)); toast(n + " saved"); R["p-attend"](pg);
+    const mk = {}; ms.forEach(m => { const v = fd.get("a_" + m.id); if (v !== null) mk[m.id] = { n: m.name, p: v === "1" ? 1 : 0 }; }); db.set("records", L); saveAttList(atDate, lab, mk); ms.forEach(m => syncRank(m)); toast(n + " saved"); R["p-attend"](pg);
   };
 };
 R["p-fees"] = pg => {
@@ -747,12 +941,12 @@ R["p-fees"] = pg => {
   const sum = f => recs.filter(f).reduce((s, r) => s + amt(r), 0);
   pg.innerHTML = `<header class="ph"><h2>Fees</h2><p class="lead">Choose a month, set Due or Paid for each member and save. Leave “—” if no fee applies.</p></header>
   <div class="stats"><div><b>${taka(sum(r => r.paid))}</b><span>Collected</span></div><div><b>${taka(sum(r => !r.paid))}</b><span>Still due</span></div><div><b>${recs.filter(r => r.paid).length}/${recs.length}</b><span>Paid</span></div></div>
-  <form id="fF" class="panel form"><div class="two"><label>Month<input type="month" name="month" value="${feMonth}" required></label><label>Department${deptSel(feDept, "dept")}</label></div><label>Default amount (৳)<input name="amount" inputmode="numeric" maxlength="10" placeholder="e.g. 50"></label>
+  <form id="feeF" class="panel form"><div class="two"><label>Month<input type="month" name="month" value="${feMonth}" required></label><label>Department${deptSel(feDept, "dept")}</label></div><label>Default amount (৳)<input name="amount" inputmode="numeric" maxlength="10" placeholder="e.g. 50"></label>
   ${ms.map(m => { const c = cur(m.id), st = c ? (c.paid ? "paid" : "due") : ""; return `<div class="row2"><span><b>${esc(m.name)}</b><br><small class="muted">ID ${esc(m.sid)} · Class ${esc(m.cls)}</small></span><span class="seg"><select name="f_${esc(m.id)}"><option value="">—</option><option value="due" ${st === "due" ? "selected" : ""}>Due</option><option value="paid" ${st === "paid" ? "selected" : ""}>Paid</option></select><input class="sc" name="a_${esc(m.id)}" maxlength="10" inputmode="numeric" value="${esc(c ? c.amount : "")}" placeholder="amount"></span></div>`; }).join("") || '<p class="muted">No members found.</p>'}
   <button class="btn primary">Save fees</button></form>`;
   $("[name=month]", pg).onchange = e => { feMonth = e.target.value || todayStr().slice(0, 7); R["p-fees"](pg); };
   $("[name=dept]", pg).onchange = e => { feDept = e.target.value; R["p-fees"](pg); };
-  $("#fF").onsubmit = e => {
+  $("#feeF").onsubmit = e => {
     e.preventDefault(); const fd = new FormData(e.target), L = db.get("records"), me = curP();
     ms.forEach(m => {
       const st = fd.get("f_" + m.id), ex = cur(m.id), a = String(fd.get("a_" + m.id) || fd.get("amount") || "").trim(), i0 = ex ? L.findIndex(x => x.id === ex.id) : -1;
@@ -776,21 +970,451 @@ R["p-rank"] = pg => {
 };
 
 // ---------- panelist home cards ----------
-const QACT = [["p-post", "plus", "Notice & Post", "Publish a notice or a post", ["notice"]], ["p-attend", "check", "Attendance", "Mark who attended", ["attendance"]], ["p-fees", "cash", "Fees", "Set and track fees", ["fee"]], ["p-requests", "comment", "Requests", "", ["members"]], ["p-roster", "useradd", "Add members", "", ["members"]], ["p-depts", "globe", "Members & records", "Tests, tasks and courses", ["members", "progress", "attendance", "fee"]], ["p-rank", "trophy", "Ranking", "Set member scores", ["ranking"]], ["p-qa", "help", "Questions", "Answer Contact page questions", ["qa"]], ["p-videos", "video", "Videos", "Add or remove videos", ["videos"]], ["p-projects", "file", "Projects", "Add or remove projects", ["projects"]], ["p-gallery", "img", "Gallery", "Add or delete photos", ["gallery"]], ["p-members", "search", "All members", "Check every ID and status", ["members"]], ["p-committee", "user", "Community", "Teachers, executives, organizers and access", ["admin"]], ["p-feed", "feed", "Feed", "See likes and comments", []], ["p-me", "user", "My profile", "Photo, bio and my work", []]];
+const QACT = [["p-cards", "scan", "Member QR codes", "Download the QR of every member", ["members"]], ["p-scan", "scan", "Scan attendance", "Scan the QR of a member", ["attendance"]], ["p-attlist", "list", "Attendance list", "Who attended each day", []], ["p-post", "plus", "Notice & Post", "Publish a notice or a post", ["notice"]], ["p-attend", "check", "Attendance", "Mark who attended", ["attendance"]], ["p-fees", "cash", "Fees", "Set and track fees", ["fee"]], ["p-requests", "comment", "Requests", "", ["members"]], ["p-roster", "useradd", "Add members", "", ["members"]], ["p-depts", "globe", "Members & records", "Tests, tasks and courses", ["members", "progress", "attendance", "fee"]], ["p-rank", "trophy", "Ranking", "Set member scores", ["ranking"]], ["p-qa", "help", "Questions", "Answer Contact page questions", ["qa"]], ["p-videos", "video", "Videos", "Add or remove videos", ["videos"]], ["p-projects", "file", "Projects", "Add or remove projects", ["projects"]], ["p-gallery", "img", "Gallery", "Add or delete photos", ["gallery"]], ["p-members", "search", "All members", "Check every ID and status", ["members"]], ["p-committee", "user", "Community", "Teachers, executives, organizers and access", ["admin"]], ["p-feed", "feed", "Feed", "See likes and comments", []], ["p-me", "user", "My profile", "Photo, bio and my work", []]];
 const qactHtml = pend => QACT.filter(a => !a[4].length || a[4].some(k => k === "admin" ? authState.admin : can(k))).map(a => `<a href="#${a[0]}">${ic(a[1])}<b>${a[2]}</b><small>${a[0] === "p-requests" ? pend + " waiting for review" : a[0] === "p-roster" ? db.get("roster").length + " in the member list" : a[3]}</small></a>`).join("");
-const PGP = { "p-post": ["notice"], "p-requests": ["members"], "p-roster": ["members"], "p-members": ["members"], "p-attend": ["attendance"], "p-fees": ["fee"], "p-rank": ["ranking"], "p-qa": ["qa"], "p-videos": ["videos"], "p-projects": ["projects"], "p-gallery": ["gallery"], "p-depts": ["members", "progress", "attendance", "fee"], "p-member": ["members", "progress", "attendance", "fee"] };
-const PTABS = [["p-home", "Home"], ["p-post", "Notice & Post", ["notice"]], ["p-feed", "Feed"], ["p-requests", "Requests", ["members"]], ["p-attend", "Attendance", ["attendance"]], ["p-fees", "Fees", ["fee"]], ["p-depts", "Members & records", PGP["p-depts"]], ["p-rank", "Ranking", ["ranking"]], ["p-qa", "Questions", ["qa"]], ["p-videos", "Videos", ["videos"]], ["p-projects", "Projects", ["projects"]], ["p-gallery", "Gallery", ["gallery"]], ["p-roster", "Add members", ["members"]], ["p-members", "All members", ["members"]], ["p-committee", "Community", "admin"], ["p-record", "My record"], ["p-me", "My profile"], ["p-about", "About SSACITC"]];
+// ======================= v3: QR codes, attendance list, fees & attendance upgrade, social links, birthdays =======================
+CONFIG.siteUrl = "https://ssacitc.github.io/SSACITC/";
+Object.assign(P, {
+  yt: '<path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.25 29 29 0 0 0-.46-5.33z"/><path d="m9.75 15.02 5.75-3.27-5.75-3.27z"/>',
+  tw: '<path d="M23 3a10.9 10.9 0 0 1-3.14 1.53 4.48 4.48 0 0 0-7.86 3v1A10.66 10.66 0 0 1 3 4s-4 9 5 13a11.64 11.64 0 0 1-7 2c9 5 20 0 20-11.5a4.5 4.5 0 0 0-.08-.83A7.72 7.72 0 0 0 23 3z"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  id: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2.5"/><path d="M14 10h5M14 14h4M5 17c.6-1.6 5.4-1.6 6 0"/>',
+  scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>'
+});
+const MON = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], DAYN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const dayLabel = d => new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
+const birthLabel = d => /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? new Date(d + "T12:00:00").toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" }) : "—";
+const okBirth = d => { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || "")) return false; const y = +d.slice(0, 4), n = new Date().getFullYear(); return y >= n - 40 && y <= n - 5 && !isNaN(new Date(d)); };
+const selYear = (id, cur, years) => `<select id="${id}">${years.map(y => `<option ${y === cur ? "selected" : ""}>${y}</option>`).join("")}</select>`;
+const selMonth = (id, cur) => `<select id="${id}">${MON.map((n, i) => `<option value="${i}" ${i === cur ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+const yearsFrom = ys => [...new Set([new Date().getFullYear(), ...ys.filter(y => y > 2000)])].sort((a, b) => b - a);
+
+// ---------- social links ----------
+const SOC = [["fb", "Facebook"], ["ig", "Instagram"], ["yt", "YouTube"], ["tw", "X / Twitter"]];
+const cleanUrl = v => { v = String(v || "").trim(); return okUrl(v) ? v.slice(0, 200) : ""; };
+const handleOf = u => { try { const x = new URL(u), seg = x.pathname.split("/").filter(Boolean); let h = seg[seg.length - 1] || x.hostname; if (/^profile\.php$/i.test(h)) return x.searchParams.get("id") ? "id " + x.searchParams.get("id") : "Facebook"; return h.startsWith("@") ? h : "@" + h; } catch (e) { return ""; } };
+const socialsHtml = p => SOC.filter(([k]) => okUrl(p[k])).map(([k, n]) => `<a class="soc" href="${esc(p[k])}" target="_blank" rel="noopener noreferrer" title="${n}">${ic(k)}<span>${esc(handleOf(p[k]))}</span></a>`).join("");
+const socInputs = p => `<div class="two"><label>Facebook link<input name="fb" value="${esc(p && p.fb)}" placeholder="https://"></label><label>Instagram link<input name="ig" value="${esc(p && p.ig)}" placeholder="https://"></label></div><div class="two"><label>YouTube link<input name="yt" value="${esc(p && p.yt)}" placeholder="https://"></label><label>X / Twitter link<input name="tw" value="${esc(p && p.tw)}" placeholder="https://"></label></div>`;
+
+// ---------- attendance records by date ----------
+const attRecs = id => recsOf(id).filter(r => r.kind === "attendance").map(r => ({ ...r, d: r.date || new Date(r.at).toISOString().slice(0, 10) }));
+const saveAttList = (date, label, marks) => { const L = db.get("attlist"); let x = L.find(v => v.id === date); if (!x) { x = { id: date, date, marks: {} }; L.push(x); } x.label = label || x.label || ""; x.marks = { ...x.marks, ...marks }; x.by = curP().name; x.at = Date.now(); db.set("attlist", L); };
+let maY = null, maM = null;
+R["m-attend"] = pg => {
+  const m = curM(), A = attRecs(m.id), now = new Date(); maY = maY || now.getFullYear(); maM = maM === null ? now.getMonth() : maM;
+  const inM = A.filter(r => +r.d.slice(0, 4) === maY && +r.d.slice(5, 7) - 1 === maM).sort((a, b) => b.d.localeCompare(a.d)), pre = A.filter(r => r.ok).length, pct = A.length ? Math.round(pre / A.length * 100) : null, mp = inM.filter(r => r.ok).length;
+  const first = new Date(maY, maM, 1).getDay(), days = new Date(maY, maM + 1, 0).getDate(), byDay = {}; inM.forEach(r => byDay[+r.d.slice(8, 10)] = r);
+  let cells = DAYN.map(d => `<i class="dh">${d[0]}</i>`).join(""); for (let i = 0; i < first; i++) cells += "<i></i>"; for (let d = 1; d <= days; d++) { const r = byDay[d]; cells += `<i class="${r ? (r.ok ? "p" : "a") : ""}" title="${r ? (r.ok ? "Present" : "Absent") : ""}">${d}</i>`; }
+  pg.innerHTML = `<header class="ph"><h2>My attendance</h2><p class="lead">Marked by the panelists after every session. If something looks wrong, ask a panelist.</p></header>
+  <div class="stats"><div><b>${pct === null ? "—" : pct + "%"}</b><span>All time</span></div><div><b>${pre}</b><span>Present</span></div><div><b>${A.length - pre}</b><span>Absent</span></div></div><div class="bar"><i style="width:${pct || 0}%"></i></div>
+  <div class="panel"><div class="two"><label>Year${selYear("maY", maY, yearsFrom(A.map(r => +r.d.slice(0, 4))))}</label><label>Month${selMonth("maMo", maM)}</label></div>
+  <div class="stats"><div><b>${inM.length ? Math.round(mp / inM.length * 100) + "%" : "—"}</b><span>This month</span></div><div><b>${mp}</b><span>Present</span></div><div><b>${inM.length - mp}</b><span>Absent</span></div></div>
+  <div class="cal">${cells}</div><p class="muted small"><span class="dotp"></span> Present &nbsp; <span class="dota"></span> Absent</p></div>
+  <div class="panel"><h3>${MON[maM]} ${maY}</h3>${inM.map(r => `<p class="msg"><b>${dayLabel(r.d)}</b>${r.label ? " · " + esc(r.label) : ""} <span class="chip ${r.ok ? "approved" : "rejected"}">${r.ok ? "Present" : "Absent"}</span>${r.via === "qr" ? ' <small class="muted">(QR scan)</small>' : ""}</p>`).join("") || '<p class="muted">No class was marked in this month.</p>'}</div>
+  <a class="btn ghost" href="#m-attlist">${ic("list")} See the attendance list of the club</a>`;
+  $("#maY").onchange = e => { maY = +e.target.value; R["m-attend"](pg); }; $("#maMo").onchange = e => { maM = +e.target.value; R["m-attend"](pg); };
+};
+let alY = null, alM = null;
+const attListPage = pg => {
+  const now = new Date(); alY = alY || now.getFullYear(); alM = alM === null ? now.getMonth() : alM;
+  const all = db.get("attlist"), L = all.filter(x => +x.date.slice(0, 4) === alY && +x.date.slice(5, 7) - 1 === alM).sort((a, b) => b.date.localeCompare(a.date));
+  pg.innerHTML = `<header class="ph"><h2>Attendance list</h2><p class="lead">Who was present or absent on every day. Open a day to see the names.</p></header><div class="two"><label>Year${selYear("alY", alY, yearsFrom(all.map(x => +x.date.slice(0, 4))))}</label><label>Month${selMonth("alMo", alM)}</label></div>
+  ${L.map(x => { const ids = Object.keys(x.marks || {}), Pr = ids.filter(i => x.marks[i].p), Ab = ids.filter(i => !x.marks[i].p), nm = i => `<p>${esc(x.marks[i].n)}</p>`; return `<details class="panel att"><summary><b>${dayLabel(x.date)}</b>${x.label ? " · " + esc(x.label) : ""}<span class="chip approved">${Pr.length} present</span><span class="chip rejected">${Ab.length} absent</span></summary><div class="two2"><div><h4>Present</h4>${Pr.map(nm).join("") || '<p class="muted">—</p>'}</div><div><h4>Absent</h4>${Ab.map(nm).join("") || '<p class="muted">—</p>'}</div></div><small class="muted">Marked by ${esc(x.by || "a panelist")}</small></details>`; }).join("") || '<p class="muted">No attendance was saved in this month.</p>'}`;
+  $("#alY").onchange = e => { alY = +e.target.value; attListPage(pg); }; $("#alMo").onchange = e => { alM = +e.target.value; attListPage(pg); };
+};
+R["m-attlist"] = R["p-attlist"] = attListPage;
+
+// ---------- fees: one plan for the whole club, dues from the 1st of each month, money receipts ----------
+const isMonthKey = k => /^\d{4}-\d{2}$/.test(String(k));
+const tk = n => "Tk " + (Math.round((+n || 0) * 100) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const ymOf = (y, mo) => `${y}-${String(mo + 1).padStart(2, "0")}`;
+const nowYm = () => { const d = new Date(); return ymOf(d.getFullYear(), d.getMonth()); };
+const ymList = (a, b) => { const out = []; if (!a || a > b) return out; let [y, m] = a.split("-").map(Number); const [y2, m2] = b.split("-").map(Number); while (y < y2 || (y === y2 && m <= m2)) { out.push(ymOf(y, m - 1)); m++; if (m > 12) { m = 1; y++; } } return out; };
+const ymLabel = ym => `${MON[+ym.slice(5) - 1]} ${ym.slice(0, 4)}`;
+const planDoc = () => db.get("feeitems").find(x => x.id === "plan") || { id: "plan", kind: "plan", plan: [] };
+const monthFee = ym => { let a = null; (planDoc().plan || []).slice().sort((x, y) => x.from.localeCompare(y.from)).forEach(p => { if (p.from <= ym) a = +p.amount; }); return a; };
+const extraFees = () => db.get("feeitems").filter(x => x.kind === "other");
+const joinYm = m => { const d = new Date(m.at || Date.now()); return ymOf(d.getFullYear(), d.getMonth()); };
+const refOf = r => (r.rec && (r.rec.ref || String(r.rec.paidAt || r.rec.at || "").slice(-7))) || "";
+// every fee line of one member: monthly fees (due from the 1st), fees added for everyone, and old records
+function feeRows(m) {
+  const recs = recsOf(m.id).filter(r => r.kind === "fee"), byKey = {}; recs.forEach(r => { byKey[r.title] = r; });
+  const plan = planDoc().plan || [], first = plan.length ? plan.map(p => p.from).sort()[0] : null, start = joinYm(m), from = first ? (first > start ? first : start) : null;
+  const keys = new Set(from ? ymList(from, nowYm()) : []); recs.forEach(r => { if (isMonthKey(r.title)) keys.add(r.title); });
+  const rows = [...keys].sort().map(ym => { const r = byKey[ym], pf = monthFee(ym), isPaid = !!(r && r.paid), fee = isPaid && r.fee != null ? +r.fee : (pf != null ? pf : (r ? amt(r) : 0)), paid = isPaid ? (r.pay != null ? +r.pay : fee) : 0;
+    return { key: ym, kind: "month", ym, year: +ym.slice(0, 4), label: `Monthly fee · ${ymLabel(ym)}`, fee, waiver: 0, paid, due: isPaid ? 0 : fee, status: isPaid ? "paid" : "due", rec: r, date: ym + "-01" }; });
+  extraFees().forEach(x => { if ((m.at || 0) > new Date(x.at || 0).getTime() + 864e5) return; const r = byKey["x_" + x.id], isPaid = !!(r && r.paid), fee = isPaid && r.fee != null ? +r.fee : +x.amount;
+    rows.push({ key: "x_" + x.id, kind: "extra", year: +String(x.date || "").slice(0, 4) || new Date(x.at || Date.now()).getFullYear(), label: x.title, fee, waiver: 0, paid: isPaid ? (r.pay != null ? +r.pay : fee) : 0, due: isPaid ? 0 : fee, status: isPaid ? "paid" : "due", rec: r, date: x.date || "" }); });
+  recs.forEach(r => { if (isMonthKey(r.title) || /^x_/.test(r.title)) return; const fee = amt(r); rows.push({ key: r.title, kind: "old", year: new Date(r.at || Date.now()).getFullYear(), label: r.title, fee, waiver: 0, paid: r.paid ? fee : 0, due: r.paid ? 0 : fee, status: r.paid ? "paid" : "due", rec: r, date: "" }); });
+  return rows;
+}
+function markFeePaid(m, row, ref) {
+  const L = db.get("records"), i = L.findIndex(r => r.sid === m.id && r.kind === "fee" && r.title === row.key), base = i >= 0 ? L[i] : { id: `fee_${row.key}_${m.id}`, sid: m.id, kind: "fee", title: row.key, at: Date.now() };
+  const r = { ...base, label: row.label, fee: row.fee, pay: row.fee, amount: String(row.fee), paid: true, paidAt: Date.now(), by: curP().name, ref: ref || String(Math.floor(1e6 + Math.random() * 9e6)), date: row.date || "" };
+  if (i >= 0) L[i] = r; else L.push(r); db.set("records", L); return r;
+}
+function unmarkFee(m, row) { const L = db.get("records"); if (row.kind === "old") { const i = L.findIndex(r => r.sid === m.id && r.kind === "fee" && r.title === row.key); if (i >= 0) { L[i] = { ...L[i], paid: false }; db.set("records", L); } } else db.set("records", L.filter(r => !(r.sid === m.id && r.kind === "fee" && r.title === row.key))); }
+const numWords = n => { n = Math.round(n); if (!n) return "zero"; const a = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"], b = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]; const f = x => x < 20 ? a[x] : x < 100 ? b[Math.floor(x / 10)] + (x % 10 ? "-" + a[x % 10] : "") : a[Math.floor(x / 100)] + " hundred" + (x % 100 ? " and " + f(x % 100) : ""); const p = [], cr = Math.floor(n / 1e7), lk = Math.floor(n % 1e7 / 1e5), th = Math.floor(n % 1e5 / 1e3), rest = n % 1e3; if (cr) p.push(f(cr) + " crore"); if (lk) p.push(f(lk) + " lakh"); if (th) p.push(f(th) + " thousand"); if (rest) p.push(f(rest)); return p.join(", "); };
+function closeReceipt() { const r = $("#rcpt"); if (r) r.remove(); }
+function showReceipt(m, ref) {
+  const all = feeRows(m), L = all.filter(r => r.status === "paid" && r.rec && refOf(r) === ref); if (!L.length) return toast("Receipt not found");
+  const at = new Date(L[0].rec.paidAt || L[0].rec.at || Date.now()), tot = L.reduce((s, r) => s + r.paid, 0), due = all.reduce((s, r) => s + r.due, 0), D = d => d.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" });
+  closeReceipt(); const o = document.createElement("div"); o.id = "rcpt";
+  o.innerHTML = `<div class="rbox"><button class="rx" aria-label="Close">×</button><div class="rpaper"><div class="rtop"><span class="rbadge">MONEY RECEIPT</span><span>Member Copy</span></div>
+  <div class="rhead"><img src="logo.jpg" alt=""><div><h2>SSAC Information and Technology Club</h2><div class="rs">Safiuddin Sarker Academy &amp; College</div><small>Auchpara, Nishat Nagar, Tongi, Gazipur-1711</small></div></div>
+  <table class="rinfo"><tr><td>Date</td><td>: ${D(at)}</td><td>Ref. No</td><td>: ${esc(ref)}</td></tr><tr><td>Name</td><td>: <b>${esc(m.name)}</b></td><td>Member ID</td><td>: <b>${esc(m.sid)}</b></td></tr><tr><td>Class</td><td>: ${esc(m.cls)}</td><td>Department</td><td>: ${esc(deptOf(m))}</td></tr><tr><td>Roll Number</td><td>: ${esc(m.roll)}</td><td>Section</td><td>: ${esc(m.learn || "")}</td></tr></table>
+  <table class="rtab"><thead><tr><th>SI</th><th>Particular</th><th>Fee</th><th>Waiver</th><th>Paid</th></tr></thead><tbody>${L.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.label)}</td><td>${r.fee}</td><td>${r.waiver}</td><td>${r.paid}</td></tr>`).join("")}<tr class="rt"><td colspan="4">Total</td><td>${tot}</td></tr></tbody></table>
+  <p class="rw">In words: ${numWords(tot)} Tk</p><p><b>Total Due:</b> ${due} Tk</p><p>Collected by: ${esc(L[0].rec.by || "a panelist")}</p><p>Print Date: ${at.toLocaleString("en-GB")} (printed ${new Date().toLocaleString("en-GB")})</p><p class="rnb">N.B: Fees are non-refundable.</p></div>
+  <div class="btns row"><button class="btn primary sm" id="rpPrint">Print / Save as PDF</button></div></div>`;
+  document.body.appendChild(o); o.onclick = e => { if (e.target === o || e.target.closest(".rx")) closeReceipt(); };
+  $("#rpPrint").onclick = () => { document.body.classList.add("rp"); window.print(); setTimeout(() => document.body.classList.remove("rp"), 800); };
+}
+// ----- member: General view and Classic view -----
+let feeView = "general"; try { feeView = localStorage.getItem("feeView") === "classic" ? "classic" : "general"; } catch (e) {}
+let mfY = null, mfTab = "due", mfCT = "m";
+R["m-fees"] = pg => {
+  const m = curM(), now = new Date(); mfY = mfY || now.getFullYear();
+  const all = feeRows(m), yrs = yearsFrom(all.map(r => r.year)), rows = all.filter(r => r.year === mfY), sum = k => rows.reduce((s, r) => s + r[k], 0);
+  const tFee = sum("fee"), tW = sum("waiver"), tPaid = sum("paid"), tDue = sum("due"), pct = tFee ? Math.round(tPaid / tFee * 100) : 0, dueRows = rows.filter(r => r.status === "due"), paidRows = rows.filter(r => r.status === "paid" && r.rec), extraRows = rows.filter(r => r.kind !== "month"), otherYearDue = all.filter(r => r.year !== mfY).reduce((s, r) => s + r.due, 0), yr = selYear("mfY", mfY, yrs);
+  const hist = []; const seen = {}; paidRows.forEach(r => { const k = refOf(r); if (!seen[k]) { seen[k] = { ref: k, at: r.rec.paidAt || r.rec.at, items: [] }; hist.push(seen[k]); } seen[k].items.push(r); }); hist.sort((a, b) => (b.at || 0) - (a.at || 0));
+  const D = t => t ? new Date(t).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+  if (feeView === "classic") {
+    const head = mfCT === "m"
+      ? `<h4 class="clx">PAYMENTS (MONTH WISE):</h4><div class="fscroll"><table class="clTab"><thead><tr><th>SI</th><th>Month Name [Payment]</th><th>Payable Amt.</th><th>Paid Amt.</th><th>Due Amt.</th><th>Receipt</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td><b>${esc(r.kind === "month" ? ymLabel(r.ym).replace(" ", ", ") : r.label)}</b></td><td>${r.fee}</td><td>${r.paid}</td><td class="${r.due ? "bad" : "ok"}">Tk. <b>${r.due}</b></td><td>${r.status === "paid" && r.rec ? `<a data-rc="${esc(refOf(r))}">Receipt</a>` : ""}</td></tr>`).join("") || '<tr><td colspan="6">No fees yet.</td></tr>'}<tr class="tot"><td></td><td></td><td>Total Payable:<br><b class="bl">${tFee}</b></td><td>Total Paid:<br><b class="gr">${tPaid}</b></td><td>Total Due:<br><b class="bad">${tDue}</b></td><td></td></tr></tbody></table></div><small>Showing 1 to ${rows.length} of ${rows.length} entries</small>`
+      : `<h4 class="clx">PAYMENT HISTORY:</h4><div class="fscroll"><table class="clTab"><thead><tr><th>SI</th><th>Date</th><th>Ref. No</th><th>Particulars</th><th>Amount</th><th>Receipt</th></tr></thead><tbody>${hist.map((h, i) => `<tr><td>${i + 1}</td><td>${D(h.at)}</td><td>${esc(h.ref)}</td><td>${h.items.map(r => esc(r.label)).join("<br>")}</td><td><b>${h.items.reduce((s, r) => s + r.paid, 0)}</b></td><td><a data-rc="${esc(h.ref)}">Receipt</a></td></tr>`).join("") || '<tr><td colspan="6">No payments yet.</td></tr>'}</tbody></table></div>`;
+    pg.innerHTML = `<div class="cls"><div class="clh"><b>MY PAYMENTS</b><button class="clb" id="fvG">◀ Back</button></div><div class="clt"><button class="${mfCT === "m" ? "on" : ""}" data-ct="m">Monthly Payments</button><button class="${mfCT === "h" ? "on" : ""}" data-ct="h">Payment History</button><span class="cly">${yr}</span></div>${head}</div>`;
+  } else {
+    const chips = MON.map((n, i) => { const r = rows.find(x => x.kind === "month" && x.ym === ymOf(mfY, i)); return `<div class="fchip ${r ? r.status : "none"}"><b>${n.slice(0, 3)}</b><span>${r ? (r.status === "paid" ? "✓" : "!") : ""}</span><small>${r ? tk(r.status === "paid" ? r.paid : r.fee).replace(".00", "") + (r.status === "paid" ? " paid" : " due") : "No fee"}</small></div>`; }).join("");
+    const tabBtn = (k, t, n) => `<button class="${mfTab === k ? "on" : ""}" data-ft="${k}">${t} <i>${n}</i></button>`;
+    const panel = mfTab === "due"
+      ? `<div class="fpanel"><h3>Fees to pay</h3>${dueRows.length ? dueRows.map(r => `<div class="frow2"><span><b>${esc(r.label)}</b><small>Due on ${r.date ? D(r.date) : "—"}</small></span><b class="bad">${tk(r.due)}</b></div>`).join("") + `<p class="muted small">Pay the amount in cash to the treasurer or any panelist. They will mark it Paid and your receipt appears here.</p>` : '<p class="muted">You have no due. Thank you!</p>'}</div>`
+      : mfTab === "history"
+      ? `<div class="fpanel"><h3>Payment history</h3>${hist.map(h => `<div class="frow2"><span><b>${h.items.map(r => esc(r.label)).join(", ")}</b><small>${D(h.at)} · Ref ${esc(h.ref)}</small></span><span class="fr"><b>${tk(h.items.reduce((s, r) => s + r.paid, 0))}</b><a class="rcl" data-rc="${esc(h.ref)}">Receipt</a></span></div>`).join("") || '<p class="muted">No payments yet.</p>'}</div>`
+      : `<div class="fpanel"><h3>Other fees</h3>${extraRows.map(r => `<div class="frow2"><span><b>${esc(r.label)}</b><small>${r.date ? D(r.date) : ""}</small></span><span class="fr"><b>${tk(r.fee)}</b><em class="st ${r.status}">${r.status === "paid" ? "Paid" : "Due"}</em></span></div>`).join("") || '<p class="muted">No other fees.</p>'}</div>`;
+    pg.innerHTML = `<header class="ph"><div class="crumb">Finance / Club fees</div><div class="fhead"><h2>Fees &amp; payments</h2><div class="fctl"><span class="chip">Session: January–December ${mfY}</span><button class="btn ghost sm" id="fvC">${ic("list")} Classic view</button></div></div></header>
+    <div class="fx-hero"><div class="fx-top"><span>Outstanding balance</span><span class="fbadge ${tDue ? "bad" : "ok"}">${tDue ? dueRows.length + " due" : "✓ No dues"}</span></div><div class="fx-big">${tk(tDue)}</div><p>${tDue ? "Please pay your due fees to a panelist. They will mark it paid." : "Nothing to pay now. Your account is up to date."}${otherYearDue ? ` You also have ${tk(otherYearDue)} due in another year.` : ""}</p><div class="fx-sp"><span>Session paid</span><b>${pct}% · ${tk(tPaid)} of ${tk(tFee)} net</b></div><div class="fx-bar"><i style="width:${pct}%"></i></div></div>
+    <div class="fcards"><div><span>Total fees<small>January–December ${mfY}</small></span><b>${tk(tFee)}</b></div><div><span>Discount / waiver<small>${tW ? "Applied" : "None"}</small></span><b class="gr">${tk(tW)}</b></div><div><span>Total paid<small>${rows.filter(r => r.status === "paid").length} fee(s) settled</small></span><b>${tk(tPaid)}</b></div></div>
+    <div class="fx-year"><label>Session year ${yr}</label></div><div class="fchips">${chips}</div>
+    <div class="ftabs">${tabBtn("due", "Due &amp; pay", dueRows.length)}${tabBtn("history", "Payment history", hist.length)}${tabBtn("other", "Other fees", extraRows.length)}</div>${panel}
+    <div class="fpanel"><h3>Fee statement</h3><small class="muted">January–December ${mfY}</small><div class="fscroll"><table class="fxTab"><thead><tr><th>Month</th><th>Fees</th><th>Waiver</th><th>Paid</th><th>Due</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.kind === "month" ? MON[+r.ym.slice(5) - 1] : r.label)}</b></td><td>${r.fee.toFixed(2)}</td><td>${r.waiver.toFixed(2)}</td><td>${r.paid.toFixed(2)}</td><td>${r.due.toFixed(2)}</td><td><em class="st ${r.status}">${r.status === "paid" ? "Paid" : "Due"}</em></td><td>${r.status === "paid" && r.rec ? `<a class="rcl" data-rc="${esc(refOf(r))}">Receipt</a>` : ""}</td></tr>`).join("") || '<tr><td colspan="7">No fees yet.</td></tr>'}<tr class="tot"><td>Total</td><td>${tFee.toFixed(2)}</td><td>${tW.toFixed(2)}</td><td>${tPaid.toFixed(2)}</td><td>${tDue.toFixed(2)}</td><td></td><td></td></tr></tbody></table></div></div>
+    <div class="fpanel"><h3>Payment summary</h3>${tDue ? `<div class="fsum bad"><b>${tk(tDue)} is due.</b><br><small>Pay a panelist, then see the receipt in Payment history.</small></div>` : `<div class="fsum ok"><b>✓ All fees are paid.</b><br><small>Your receipts are in Payment history.</small></div>`}</div>`;
+  }
+  pg.onclick = e => { const rc = e.target.closest("[data-rc]"), ft = e.target.closest("[data-ft]"), ct = e.target.closest("[data-ct]"), v = e.target.closest("#fvC, #fvG");
+    if (rc) showReceipt(m, rc.dataset.rc); else if (ft) { mfTab = ft.dataset.ft; R["m-fees"](pg); } else if (ct) { mfCT = ct.dataset.ct; R["m-fees"](pg); } else if (v) { feeView = v.id === "fvC" ? "classic" : "general"; try { localStorage.setItem("feeView", feeView); } catch (er) {} R["m-fees"](pg); } };
+  const ys = $("#mfY"); if (ys) ys.onchange = e => { mfY = +e.target.value; R["m-fees"](pg); };
+};
+// ----- panelist / admin: set fees once for everyone, then mark each member Paid -----
+let pfY = null, pfM = null, pfItem = "month", pfQ = "", pfD = "all";
+R["p-fees"] = pg => {
+  const now = new Date(); pfY = pfY || now.getFullYear(); pfM = pfM === null ? now.getMonth() : pfM;
+  const ym = ymOf(pfY, pfM), plan = (planDoc().plan || []).slice().sort((a, b) => a.from.localeCompare(b.from)), ex = extraFees().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  if (pfItem !== "month" && !ex.some(x => "x_" + x.id === pfItem)) pfItem = "month";
+  const key = pfItem === "month" ? ym : pfItem, q = pfQ.toLowerCase();
+  const ms = members().filter(m => m.status === "approved" && (pfD === "all" || deptOf(m) === pfD) && (!q || `${m.name} ${m.sid} ${m.roll}`.toLowerCase().includes(q))).sort(byName);
+  const list = ms.map(m => ({ m, row: feeRows(m).find(r => r.key === key) })), liable = list.filter(x => x.row), paidN = liable.filter(x => x.row.status === "paid").length, got = liable.reduce((s, x) => s + x.row.paid, 0), owe = liable.reduce((s, x) => s + x.row.due, 0);
+  const curFee = monthFee(ym), future = pfItem === "month" && ym > nowYm();
+  pg.innerHTML = `<header class="ph"><h2>Fees</h2><p class="lead">Set the monthly fee once and it is due for every member on the 1st of each month. Add other fees once for everyone. Then tap Due to mark a member Paid.</p></header>
+  <div class="panel form"><div class="two"><label>Year${selYear("pfY", pfY, yearsFrom([now.getFullYear() - 1, now.getFullYear() + 1, pfY]))}</label><label>Month${selMonth("pfMo", pfM)}</label></div></div>
+  <form id="mfF" class="panel form"><h3>Monthly fee</h3><p class="muted small">${curFee === null ? "No monthly fee is set for " + ymLabel(ym) + "." : "Now: " + tk(curFee) + " for " + ymLabel(ym) + "."} It becomes due for every member on the 1st of each month, starting from the month you choose above.</p><label>Monthly fee (Tk) from ${ymLabel(ym)}<input name="amt" type="number" min="1" max="100000" required value="${curFee === null ? "" : curFee}"></label><button class="btn primary">Set monthly fee</button>${plan.length ? `<div class="plist">${plan.map(p => `<p class="msg">From <b>${ymLabel(p.from)}</b> · ${tk(p.amount)} <button data-pr="${p.from}" aria-label="Remove">${ic("trash")}</button></p>`).join("")}</div>` : ""}</form>
+  <form id="xfF" class="panel form"><h3>Add a fee for everyone</h3><label>Fee name<input name="title" required maxlength="60" placeholder="e.g. T-shirt, Trip, Registration"></label><div class="two"><label>Amount (Tk)<input name="amt" type="number" min="1" max="100000" required></label><label>Due date<input name="date" type="date" value="${todayStr()}" required></label></div><button class="btn primary">Add fee</button>${ex.length ? `<div class="plist">${ex.map(x => `<p class="msg"><b>${esc(x.title)}</b> · ${tk(x.amount)} <small class="muted">${esc(x.date || "")}</small> <button data-xr="${x.id}" aria-label="Delete">${ic("trash")}</button></p>`).join("")}</div>` : ""}</form>
+  <div class="panel form"><h3>Collect</h3><label>Which fee?<select id="pfI"><option value="month" ${pfItem === "month" ? "selected" : ""}>Monthly fee · ${ymLabel(ym)}${curFee === null ? " (not set)" : " (" + tk(curFee) + ")"}</option>${ex.map(x => `<option value="x_${x.id}" ${pfItem === "x_" + x.id ? "selected" : ""}>${esc(x.title)} (${tk(x.amount)})</option>`).join("")}</select></label>
+  <label>Department<select id="pfD"><option value="all">All</option>${Object.keys(CONFIG.depts).map(d => `<option ${pfD === d ? "selected" : ""}>${d}</option>`).join("")}</select></label><label class="srch fsrch">${ic("search")}<input id="pfQ" placeholder="Search name, ID or roll" value="${esc(pfQ)}"></label>
+  <div class="stats"><div><b>${paidN}/${liable.length}</b><span>Paid</span></div><div><b>${tk(got).replace(".00", "")}</b><span>Collected</span></div><div><b>${tk(owe).replace(".00", "")}</b><span>Still due</span></div></div></div>
+  ${future ? '<p class="muted">This month has not started yet. Dues begin on the 1st.</p>' : ""}
+  ${list.map(({ m, row }) => `<div class="frow"><span class="av sm">${picOf(m)}</span><span class="fn"><b>${esc(m.name)}</b><small class="muted">Roll ${esc(m.roll)} · ID ${esc(m.sid)} · Class ${esc(m.cls)}</small></span>${row && !future ? `<span class="fa">${tk(row.fee).replace(".00", "")}</span><button class="pst ${row.status}" data-k="${esc(m.id)}">${row.status === "paid" ? "Paid ✓" : "Due"}</button>${row.status === "paid" ? `<a class="rcl" data-rc="${esc(m.id)}|${esc(refOf(row))}">Receipt</a>` : ""}` : `<span class="muted small">${future ? "Not yet" : "No fee"}</span>`}</div>`).join("") || '<p class="muted">No members found.</p>'}`;
+  const redraw = () => R["p-fees"](pg);
+  $("#pfY").onchange = e => { pfY = +e.target.value; redraw(); }; $("#pfMo").onchange = e => { pfM = +e.target.value; redraw(); }; $("#pfI").onchange = e => { pfItem = e.target.value; redraw(); }; $("#pfD").onchange = e => { pfD = e.target.value; redraw(); };
+  $("#pfQ").oninput = e => { pfQ = e.target.value; redraw(); const i = $("#pfQ"); i.focus(); i.setSelectionRange(99, 99); };
+  $("#mfF").onsubmit = e => { e.preventDefault(); const a = Math.round(+new FormData(e.target).get("amt")); if (!(a > 0)) return toast("Enter the amount"); const P = (planDoc().plan || []).filter(p => p.from !== ym); P.push({ from: ym, amount: a }); P.sort((x, y) => x.from.localeCompare(y.from)); db.set("feeitems", [...db.get("feeitems").filter(x => x.id !== "plan"), { id: "plan", kind: "plan", plan: P, at: Date.now(), by: curP().name }]); toast("Monthly fee set"); redraw(); };
+  $("#xfF").onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)), a = Math.round(+d.amt); if (!(a > 0) || !d.title.trim()) return toast("Fill the fee name and amount"); db.set("feeitems", [...db.get("feeitems"), { id: uid(), kind: "other", title: d.title.trim().slice(0, 60), amount: a, date: d.date, at: Date.now(), by: curP().name }]); toast("Fee added for everyone"); redraw(); };
+  pg.onclick = e => { const pr = e.target.closest("[data-pr]"), xr = e.target.closest("[data-xr]"), k = e.target.closest("[data-k]"), rc = e.target.closest("[data-rc]");
+    if (pr) { if (confirm("Remove this monthly fee step?")) { const P = (planDoc().plan || []).filter(p => p.from !== pr.dataset.pr); db.set("feeitems", [...db.get("feeitems").filter(x => x.id !== "plan"), { id: "plan", kind: "plan", plan: P, at: Date.now(), by: curP().name }]); redraw(); } }
+    else if (xr) { if (confirm("Delete this fee? Payments already marked for it will be removed too.")) { const id = xr.dataset.xr; db.set("records", db.get("records").filter(r => !(r.kind === "fee" && r.title === "x_" + id))); db.set("feeitems", db.get("feeitems").filter(x => x.id !== id)); if (pfItem === "x_" + id) pfItem = "month"; redraw(); } }
+    else if (k) { const x = list.find(v => v.m.id === k.dataset.k); if (!x || !x.row) return; if (x.row.status === "due") { markFeePaid(x.m, x.row); toast(`${x.m.name}: paid`); } else if (confirm(`Mark ${x.m.name} as Due again?`)) unmarkFee(x.m, x.row); redraw(); }
+    else if (rc) { const [mid, ref] = rc.dataset.rc.split("|"), mm = members().find(v => v.id === mid); if (mm) showReceipt(mm, ref); } };
+};
+
+// ---------- member QR codes: download only (the club makes its own ID cards) ----------
+const qrMod = () => (qrMod.p = qrMod.p || import("./qr.js?v=4"));
+const rnd = n => { const a = new Uint8Array(n), al = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"; crypto.getRandomValues(a); return [...a].map(x => al[x % al.length]).join(""); };
+const qrUrl = m => `${CONFIG.siteUrl}#v=${m.sid}~${m.qr}`;
+const blobOf = (cv, type = "image/png", q) => new Promise(r => cv.toBlob(r, type, q));
+const dl = (blob, name) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); };
+const safeName = s => String(s || "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "member";
+const qrFile = m => `${safeName(m.roll)}_${safeName(m.name)}_${m.sid}.png`;
+async function qrCanvas(m, px = 900) { const { qrDraw } = await qrMod(); const cv = document.createElement("canvas"); cv.width = cv.height = px; qrDraw(cv.getContext("2d"), qrUrl(m), 0, 0, px, "#000", "#fff", 4, "M"); return cv; }
+const issueQr = (ms, force) => { const L = members(); let n = 0; ms.forEach(m => { const x = L.find(v => v.id === m.id); if (x && (force || !x.qr)) { x.qr = rnd(14); x.qrAt = Date.now(); m.qr = x.qr; n++; } else if (x) m.qr = x.qr; }); if (n) db.set("members", L); return n; };
+const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = u8 => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = crcT[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+const makeZip = files => {
+  const enc = new TextEncoder(), parts = [], cd = []; let off = 0; const u16 = n => [n & 255, (n >> 8) & 255], u32 = n => [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255];
+  files.forEach(f => { const nm = enc.encode(f.name), crc = crc32(f.data), sz = f.data.length;
+    const lh = new Uint8Array([0x50, 0x4b, 3, 4, 20, 0, 0, 8, 0, 0, 0, 0, 0x21, 0, ...u32(crc), ...u32(sz), ...u32(sz), ...u16(nm.length), 0, 0]);
+    parts.push(lh, nm, f.data);
+    cd.push(new Uint8Array([0x50, 0x4b, 1, 2, 20, 0, 20, 0, 0, 8, 0, 0, 0, 0, 0x21, 0, ...u32(crc), ...u32(sz), ...u32(sz), ...u16(nm.length), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u32(off)]), nm);
+    off += lh.length + nm.length + sz; });
+  const cdSize = cd.reduce((s, b) => s + b.length, 0);
+  return new Blob([...parts, ...cd, new Uint8Array([0x50, 0x4b, 5, 6, 0, 0, 0, 0, ...u16(files.length), ...u16(files.length), ...u32(cdSize), ...u32(off), 0, 0])], { type: "application/zip" });
+};
+const SORTS = { name: byName, roll: (a, b) => (parseInt(a.roll, 10) || 0) - (parseInt(b.roll, 10) || 0) || byName(a, b), id: (a, b) => String(a.sid).localeCompare(String(b.sid)), cls: (a, b) => (parseInt(a.cls, 10) || 0) - (parseInt(b.cls, 10) || 0) || (parseInt(a.roll, 10) || 0) - (parseInt(b.roll, 10) || 0) };
+let cSel = new Set(), cQ = "", cD = "all", cSort = "name";
+R["p-cards"] = pg => {
+  const all = members().filter(m => m.status === "approved"), q = cQ.toLowerCase(), shown = all.filter(m => (cD === "all" || deptOf(m) === cD) && (!q || `${m.name} ${m.sid} ${m.roll}`.toLowerCase().includes(q))).sort(SORTS[cSort]);
+  pg.innerHTML = `<header class="ph"><h2>Member QR codes</h2><p class="lead">Download the QR code of every member. Each file is named by roll, name and ID, so you can put it on your own ID card design. Scanning a QR marks the member's attendance.</p></header>
+  <div class="panel form"><label class="srch">${ic("search")}<input id="cQ" placeholder="Search name, ID or roll" value="${esc(cQ)}"></label><div class="two"><label>Department<select id="cD"><option value="all">All</option>${Object.keys(CONFIG.depts).map(d => `<option ${cD === d ? "selected" : ""}>${d}</option>`).join("")}</select></label><label>Order by<select id="cS">${[["name", "Name"], ["roll", "Roll"], ["id", "ID number"], ["cls", "Class, then roll"]].map(([v, t]) => `<option value="${v}" ${cSort === v ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
+  <div class="btns row"><button class="btn ghost sm" id="cAll">Select all shown (${shown.length})</button><button class="btn ghost sm" id="cNone">Clear</button></div></div>
+  <div class="btns row"><button class="btn primary" id="cZip">${ic("scan")} Download selected (ZIP, ${cSel.size})</button></div><p id="cMsg" class="muted small"></p><div id="cPrev"></div>
+  <h3 class="sh">Members (${shown.length})</h3>${shown.map(m => `<div class="row2"><label class="chk"><input type="checkbox" data-s="${esc(m.id)}" ${cSel.has(m.id) ? "checked" : ""}> <span><b>${esc(m.name)}</b><br><small class="muted">Roll ${esc(m.roll)} · ID ${esc(m.sid)} · Class ${esc(m.cls)} · ${m.qr ? "QR ready" : "QR not made yet"}</small></span></label><button data-p="${esc(m.id)}">View</button></div>`).join("") || '<p class="muted">No members found.</p>'}`;
+  const msg2 = t => { $("#cMsg").textContent = t; };
+  $("#cQ").oninput = e => { cQ = e.target.value; R["p-cards"](pg); const i = $("#cQ"); i.focus(); i.setSelectionRange(99, 99); }; $("#cD").onchange = e => { cD = e.target.value; R["p-cards"](pg); }; $("#cS").onchange = e => { cSort = e.target.value; R["p-cards"](pg); };
+  $("#cAll").onclick = () => { shown.forEach(m => cSel.add(m.id)); R["p-cards"](pg); }; $("#cNone").onclick = () => { cSel.clear(); R["p-cards"](pg); };
+  pg.onchange = e => { const s = e.target.closest("[data-s]"); if (s) { s.checked ? cSel.add(s.dataset.s) : cSel.delete(s.dataset.s); $("#cZip").lastChild.textContent = ` Download selected (ZIP, ${cSel.size})`; } };
+  const preview = async m => { issueQr([m]); $("#cPrev").innerHTML = `<div class="panel"><h3>${esc(m.name)}</h3><p class="muted small">Roll ${esc(m.roll)} · ID ${esc(m.sid)}</p><div class="cpv"></div><div class="btns row"><button class="btn primary sm" id="pvD">Download PNG</button><button class="btn ghost sm" id="pvR">Make a new QR (the old one stops working)</button></div><p class="muted small">File name: ${esc(qrFile(m))}</p></div>`;
+    const cv = await qrCanvas(m, 420); cv.className = "qrpv"; $(".cpv").appendChild(cv); $("#pvD").onclick = async () => dl(await blobOf(await qrCanvas(m)), qrFile(m));
+    $("#pvR").onclick = () => { if (confirm("Make a new QR for this member? Anything already printed with the old QR will stop working.")) { issueQr([m], true); toast("New QR made"); preview(m); } }; $("#cPrev").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+  pg.onclick = e => { const p = e.target.closest("[data-p]"); if (p) preview(all.find(m => m.id === p.dataset.p)); };
+  $("#cZip").onclick = async () => { const L = all.filter(m => cSel.has(m.id)).sort(SORTS[cSort]); if (!L.length) return toast("Select at least one member"); issueQr(L); $("#cZip").disabled = true;
+    try { const files = [], enc = new TextEncoder(); for (let i = 0; i < L.length; i++) { files.push({ name: qrFile(L[i]), data: new Uint8Array(await (await blobOf(await qrCanvas(L[i]))).arrayBuffer()) }); msg2(`Making QR codes ${i + 1}/${L.length}…`); }
+      const q2 = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`; files.push({ name: "qr-list.csv", data: enc.encode("\ufeff" + ["Roll,Name,ID,Class,Department,Section,File", ...L.map(m => [m.roll, m.name, m.sid, m.cls, deptOf(m), m.learn, qrFile(m)].map(q2).join(","))].join("\r\n")) });
+      dl(makeZip(files), `ssacitc-qr-codes-${todayStr()}.zip`); msg2(`Done. ${L.length} QR code(s) and qr-list.csv are in the ZIP.`); } catch (er) { console.error(er); msg2("Could not make the ZIP."); } $("#cZip").disabled = false; };
+};
+
+// ---------- scan a card: mark attendance ----------
+const findByCode = (sid, code) => members().find(m => String(m.sid).toLowerCase() === String(sid).toLowerCase() && m.qr && m.qr === code);
+function markPresent(m, via) {
+  const d = todayStr(), id = `att_${d}_${m.id}`, L = db.get("records"), i = L.findIndex(x => x.id === id), ex = L[i];
+  if (ex && ex.ok) return { dup: true, rec: ex };
+  const r = { id, sid: m.id, kind: "attendance", title: fdate(d), label: ex ? ex.label || "" : "", date: d, ok: true, at: Date.now(), by: curP().name, via };
+  if (i < 0) L.push(r); else L[i] = r; db.set("records", L); saveAttList(d, r.label, { [m.id]: { n: m.name, p: 1 } }); syncRank(m); return { dup: false, rec: r };
+}
+const scanCard = (m, res, bad) => { const ok = !bad && m;
+  if (!ok) return `<div class="vres bad"><h3>✗ Not a valid card</h3><p class="muted">This QR code does not match any member. It may be old, copied or made up.</p></div>`;
+  const act = m.status === "approved";
+  return `<div class="vres ${res && !res.dup ? "good" : act ? "warn" : "bad"}"><div class="vph">${picOf(m)}</div><div><h3>${esc(m.name)}</h3><p class="muted">ID ${esc(m.sid)} · Class ${esc(m.cls)} · Roll ${esc(m.roll)}</p><p class="muted">${esc(deptOf(m))} › ${esc(m.learn || "")}</p><p><b>${!act ? "✗ Not an active member" : res && res.dup ? "⚠ Already marked present today" : "✓ Present: attendance marked for " + fdate(todayStr())}</b></p><small class="muted">Check that the photo matches the person.</small></div></div>`; };
+const beep = ok => { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = ok ? 880 : 220; o.connect(g); g.connect(a.destination); g.gain.setValueAtTime(.2, a.currentTime); o.start(); o.stop(a.currentTime + (ok ? .15 : .35)); } catch (e) {} };
+let vParam = "", vTries = 0;
+R.verify = pg => {
+  const mm = /^([0-9A-Za-z_-]{6,20})~([A-Za-z0-9]{8,32})$/.exec(vParam);
+  if (!authState.role || authState.role !== "p") { pg.innerHTML = `<header class="ph"><h2>Member card check</h2><p class="lead">Only panelists can check a member card. Please log in with your panelist account, then scan the card again.</p></header><a class="btn primary" href="#login">Log in</a>`; return; }
+  if (!can("attendance")) { pg.innerHTML = `<header class="ph"><h2>Member card check</h2><p class="lead">You need the Attendance permission to check cards.</p></header>`; return; }
+  if (!members().length && vTries < 12) { vTries++; pg.innerHTML = `<header class="ph"><h2>Member card check</h2><p class="lead">Checking the card…</p></header>`; setTimeout(() => { if (pg.classList.contains("active")) R.verify(pg); }, 700); return; } vTries = 0;
+  const m = mm ? findByCode(mm[1], mm[2]) : null; const res = m && m.status === "approved" ? markPresent(m, "qr") : null; beep(!!res && !res.dup);
+  pg.innerHTML = `<header class="ph"><h2>Member card check</h2></header>${scanCard(m, res, !m)}<div class="btns row"><a class="btn primary" href="#p-scan">Scan another card</a><a class="btn ghost" href="#p-attlist">Attendance list</a></div>`;
+};
+let scanStream = null, scanTimer = null;
+const stopScan = () => { clearInterval(scanTimer); scanTimer = null; if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } };
+R["p-scan"] = pg => {
+  const log = []; let last = "", lastAt = 0; const hasBD = "BarcodeDetector" in window;
+  pg.innerHTML = `<header class="ph"><h2>Scan attendance</h2><p class="lead">Point the camera at the QR on a member's ID card. Attendance is marked for today and the member's photo is shown so you can check the face.</p></header>
+  <div class="panel"><video id="sv" playsinline muted></video><div class="btns row"><button class="btn primary" id="sGo">Start camera</button><button class="btn ghost" id="sStop" hidden>Stop</button></div><p class="muted small" id="sNote">${hasBD ? "Camera access needs your permission." : "This browser cannot scan inside the site. Open your phone's Camera app and scan the card. It opens the check page."}</p></div>
+  <div id="sRes"></div><div class="panel"><h3>Scanned in this session</h3><div id="sLog"><p class="muted small">Nothing yet.</p></div></div><a class="btn ghost" href="#p-attlist">${ic("list")} Attendance list</a>`;
+  const handle = txt => { const x = /#v=([0-9A-Za-z_-]{6,20})~([A-Za-z0-9]{8,32})/.exec(txt || ""); if (!x || (txt === last && Date.now() - lastAt < 3000)) return; last = txt; lastAt = Date.now();
+    const m = findByCode(x[1], x[2]), res = m && m.status === "approved" ? markPresent(m, "qr") : null; beep(!!res && !res.dup); $("#sRes").innerHTML = scanCard(m, res, !m);
+    if (m && res) { log.unshift(`<p class="msg"><b>${esc(m.name)}</b> <span class="chip ${res.dup ? "" : "approved"}">${res.dup ? "already marked" : "present"}</span> <small class="muted">${new Date().toLocaleTimeString()}</small></p>`); $("#sLog").innerHTML = log.join(""); } };
+  $("#sGo").onclick = async () => { if (!hasBD) return; try { scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); const v = $("#sv"); v.srcObject = scanStream; await v.play(); $("#sGo").hidden = true; $("#sStop").hidden = false; $("#sNote").textContent = "Scanning…";
+    const det = new BarcodeDetector({ formats: ["qr_code"] }); scanTimer = setInterval(async () => { try { const c = await det.detect(v); if (c.length) handle(c[0].rawValue); } catch (e) {} }, 300); } catch (er) { $("#sNote").textContent = "Could not open the camera. Allow camera access and try again."; } };
+  $("#sStop").onclick = () => { stopScan(); $("#sGo").hidden = false; $("#sStop").hidden = true; $("#sNote").textContent = "Stopped."; };
+};
+
+// ---------- profiles: edit, birth date, ID card ----------
+let editM = false;
+const _mProfile = R["m-profile"];
+R["m-profile"] = pg => {
+  _mProfile(pg); const m = curM(), me = pg.querySelector(".me");
+  const dt = pg.querySelector("dl.kv"); if (dt) dt.insertAdjacentHTML("beforeend", `<dt>Birth date</dt><dd>${birthLabel(m.birth)}</dd>`);
+  const soc = socialsHtml(m);
+  const form = `<form id="meF" class="panel form"><h3>Edit my profile</h3><div class="two"><label>Mobile (WhatsApp)<input name="phone" type="tel" required value="${esc(m.phone)}"></label><label>Email<input name="email" type="email" required value="${esc(m.email)}"></label></div><label>Birth date<input name="birth" type="date" required value="${esc(m.birth || "")}" max="${todayStr()}"></label><label>Short bio<textarea name="bio" rows="3" maxlength="160">${esc(m.bio)}</textarea></label>${socInputs(m)}<div class="btns row"><button class="btn primary">Save</button><button type="button" class="btn ghost" id="meC">Cancel</button></div></form>`;
+  const card = `<div class="panel"><h3>My QR code</h3>${m.qr ? '<div class="cpv"></div><div class="btns row"><button class="btn ghost sm" id="mqD">Download my QR (PNG)</button></div><p class="muted small">This QR marks your attendance. Do not share a picture of it with others.</p>' : '<p class="muted">Your QR code has not been made yet. Ask a panelist.</p>'}</div>`;
+  me.insertAdjacentHTML("afterend", (m.birth ? "" : `<div class="panel warnp"><b>Add your birth date.</b> The club posts a birthday wish for you on your special day. <button class="btn primary sm" id="meB">Add it now</button></div>`) + (soc ? `<div class="socs center">${soc}</div>` : "") + (editM ? form : `<div class="btns row"><button class="btn ghost sm" id="meE">Edit my profile</button></div>`) + card + `<div id="memberApplicationsArea"></div>`);
+  if (typeof renderApplicationArea === "function") renderApplicationArea(pg.querySelector("#memberApplicationsArea"), "member");
+  const open = () => { editM = true; R["m-profile"](pg); }; if ($("#meE")) $("#meE").onclick = open; if ($("#meB")) $("#meB").onclick = open;
+  if (editM) { $("#meC").onclick = () => { editM = false; R["m-profile"](pg); };
+    $("#meF").onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); if (!okBirth(d.birth)) return toast("Please enter a real birth date."); const L = members(), x = L.find(v => v.id === m.id);
+      Object.assign(x, { phone: d.phone.trim().slice(0, 20), phone10: dg(d.phone), email: d.email.trim().toLowerCase().slice(0, 120), birth: d.birth, bio: (d.bio || "").trim().slice(0, 160), fb: cleanUrl(d.fb), ig: cleanUrl(d.ig), yt: cleanUrl(d.yt), tw: cleanUrl(d.tw) }); db.set("members", L); editM = false; toast("Profile saved"); R["m-profile"](pg); }; }
+  if (m.qr && $(".cpv")) (async () => { const cv = await qrCanvas(m, 360); cv.className = "qrpv"; $(".cpv").appendChild(cv); $("#mqD").onclick = async () => dl(await blobOf(await qrCanvas(m)), qrFile(m)); })();
+};
+const _mHome = R["m-home"];
+R["m-home"] = pg => { _mHome(pg); const m = curM(); if (!m) return; const bits = (m.birth && String(m.birth).slice(5) === todayStr().slice(5) ? `<div class="panel bday"><b>🎂 Happy Birthday, ${esc(m.name.split(" ")[0])}!</b><br>The whole SSACITC family wishes you a wonderful year ahead.</div>` : "") + (!m.birth ? `<div class="panel warnp"><b>Add your birth date.</b> The club posts a birthday wish on your special day. <a class="btn primary sm" href="#m-profile">Open my profile</a></div>` : ""); if (bits) pg.insertAdjacentHTML("afterbegin", bits); };
+
+// ---------- admin: members & records, member profile ----------
+dTab = "All";
+const memTabs = cur => `<div class="tabs">${["All", ...Object.keys(CONFIG.depts)].map(d => `<button class="${d === cur ? "on" : ""}" data-t="${d}">${d}</button>`).join("")}</div>`;
+let memQ = "";
+const picOf = m => sImg(m.photo) ? `<img class="avatar-photo" loading="lazy" src="${esc(sImg(m.photo))}" alt="${esc(m.name)}">` : `<span class="ini">${esc(ini(m.name))}</span>`;
+const avatar = m => `<span class="av sm">${picOf(m)}</span>`;
+R["p-depts"] = pg => {
+  const q = memQ.toLowerCase(), ms = members().filter(m => m.status === "approved" && (dTab === "All" || deptOf(m) === dTab) && (!q || `${m.name} ${m.sid} ${m.roll}`.toLowerCase().includes(q))).sort(byName);
+  pg.innerHTML = `<header class="ph"><h2>Members &amp; records</h2><p class="lead">Every member with name, roll and ID. Open a member to see the full profile, performance and records.</p></header>${memTabs(dTab)}<label class="srch">${ic("search")}<input id="mQ" placeholder="Search name, ID or roll" value="${esc(memQ)}"></label>
+  <h3 class="sh">Members (${ms.length})</h3>${ms.map(m => { const sc = perf(recsOf(m.id)); return `<button class="nrow" data-m="${m.id}">${avatar(m)}<span><b>${esc(m.name)}</b><small class="muted">Roll ${esc(m.roll)} · ID ${esc(m.sid)} · Class ${esc(m.cls)} · ${esc(deptOf(m))} · ${sc === null ? "no record" : sc + "%"}</small></span>${ic("arrow")}</button>`; }).join("") || '<p class="muted">No members found.</p>'}
+  <form id="dF" class="panel form"><h3>Post a department update</h3><label>Title<input name="title" required maxlength="100"></label><label>Details<textarea name="desc" rows="3" required maxlength="800"></textarea></label><label>Send to<select name="to"><option value="All">All departments</option>${Object.keys(CONFIG.depts).map(d => `<option>${d}</option>`).join("")}</select></label><button class="btn primary">Post update</button></form>
+  <h3 class="sh">Recent updates</h3>${db.get("dposts").reverse().slice(0, 10).map(x => postRow(x, x.by === authState.user.uid)).join("") || '<p class="muted">No updates yet.</p>'}`;
+  $("#mQ").oninput = e => { memQ = e.target.value; R["p-depts"](pg); const i = $("#mQ"); i.focus(); i.setSelectionRange(99, 99); };
+  pg.onclick = e => { const t = e.target.closest("[data-t]"), b = e.target.closest("[data-m]"), x = e.target.closest("[data-x]");
+    if (t) { dTab = t.dataset.t; R["p-depts"](pg); } else if (b) { memId = b.dataset.m; go("p-member"); } else if (x && confirm("Delete this update?")) { db.set("dposts", db.get("dposts").filter(v => v.id !== x.dataset.x)); R["p-depts"](pg); } };
+  $("#dF").onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)), L = db.get("dposts"), p = curP(); L.push({ id: uid(), dept: d.to, title: d.title.trim(), desc: d.desc.trim(), by: p.id, byName: p.name, at: Date.now() }); db.set("dposts", L); toast("Posted"); R["p-depts"](pg); };
+};
+const _pMember = R["p-member"];
+R["p-member"] = pg => {
+  _pMember(pg); const m = members().find(x => x.id === memId); if (!m) return;
+  const h = pg.querySelector("header.ph"), L = recsOf(m.id), age = m.birth ? Math.floor((Date.now() - new Date(m.birth + "T12:00:00")) / 31557600000) : null;
+  const dsec = m.learn && m.learn !== deptOf(m) ? ` › ${esc(m.learn)}` : "";
+  if (h) h.outerHTML = `<div class="me"><label class="av big">${sImg(m.photo) ? `<img src="${sImg(m.photo)}" alt="">` : ic("user")}</label><h3>${esc(m.name)}</h3><p><span class="chip">${esc(deptOf(m))}</span>${m.learn && m.learn !== deptOf(m) ? ` <span class="chip alt">${esc(m.learn)}</span>` : ""}</p>${socialsHtml(m) ? `<div class="socs center">${socialsHtml(m)}</div>` : ""}</div>`;
+  const kv = pg.querySelector("dl.kv"); if (kv) kv.innerHTML = `<dt>Name</dt><dd>${esc(m.name)}</dd><dt>ID number</dt><dd>${esc(m.sid)}</dd><dt>Class / Roll</dt><dd>${esc(m.cls)} / ${esc(m.roll)}</dd><dt>Department</dt><dd>${esc(deptOf(m))}${dsec}</dd><dt>Mobile</dt><dd>${esc(m.phone)}</dd><dt>Email</dt><dd>${esc(m.email)}</dd><dt>Birth date</dt><dd>${birthLabel(m.birth)}${age !== null && age > 0 ? " (" + age + " years)" : ""}</dd><dt>Member since</dt><dd>${m.at ? new Date(m.at).toLocaleDateString("en-GB") : "—"}</dd>${m.bio ? `<dt>Bio</dt><dd>${esc(m.bio)}</dd>` : ""}`;
+  const pm = perf(L), bar = `<div class="panel"><h3>Performance</h3><div class="bar"><i style="width:${pm || 0}%"></i></div><p class="muted small">${pm === null ? "No record yet." : pm + "% (from attendance, tests and tasks). Only panelists can change it."}</p></div>`;
+  const rc = pg.querySelector("form#rcF"); if (rc) rc.insertAdjacentHTML("beforebegin", bar);
+  if (can("members")) pg.insertAdjacentHTML("beforeend", `<div class="btns row"><button class="btn ghost sm" id="mvCard">${ic("scan")} QR code</button></div>`), $("#mvCard").onclick = () => { cSel = new Set([m.id]); go("p-cards"); };
+};
+
+// ---------- birthday posts ----------
+let bdT; const bdSoon = () => { clearTimeout(bdT); bdT = setTimeout(birthdayCheck, 1800); };
+function birthdayCheck() {
+  if (!authState.user || !authState.role) return; const d = new Date(), md = String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"), yr = d.getFullYear();
+  const list = authState.role === "p" ? (can("notice") ? members() : []) : members().filter(m => m.id === authState.user.uid), N = db.get("notices"), add = [];
+  list.filter(m => m.status === "approved" && m.birth && String(m.birth).slice(5) === md).forEach(m => { const id = `bday_${yr}_${m.id}`; if (!N.some(n => n.id === id)) add.push({ id, title: `Happy Birthday, ${m.name}!`, desc: `Today is ${m.name.split(" ")[0]}'s birthday. From all of us at SSACITC: have a wonderful day and a great year ahead!`, by: "club", byName: "SSACITC", at: Date.now(), likes: [], comments: [], shares: 0, kind: "birthday", about: m.id }); });
+  add.forEach(n => { cache.notices.push(n); setDoc(doc(fs, "notices", n.id), n).catch(() => {}); }); if (add.length) refresh();
+}
+
+// ---------- public panelist profiles + member/panelist applications ----------
+const APP_TYPES = { panelist: "Apply for Panelist", higher_position: "Apply for Higher Position", leave: "Apply for Leave" };
+const PANEL_POSTS = ["President","General Secretary","Vice President","Joint Secretary","Assistant Joint Secretary","Membership Secretary","Treasurer","Publication Secretary","Public Relation Secretary","Event Management Secretary","Sergeant at arms","Facilitator","Executive"];
+const appSettingOpen = id => { const x=db.get("settings").find(v=>v.id===id); return !x || x.open !== false; };
+const applicationStatus = st => st === "approved" ? "Approved" : st === "rejected" ? "Not approved" : "Pending review";
+const currentApplications = () => db.get("applications").slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+const panelById = id => committeeList().find(x=>x.id===id) || null;
+const decisionPdf = app => {
+  const w=window.open("","_blank"); if(!w) return toast("Allow pop-ups to open the decision PDF.");
+  const decision=app.status === "approved" ? "APPROVED" : "NOT APPROVED";
+  const request=app.type === "leave" ? `Leave from ${esc(app.leaveFrom||"—")} to ${esc(app.leaveTo||"—")}` : `Requested position: ${esc(app.requestedPost||"—")}`;
+  const sig=app.adminSignatureData ? `<img class="sigimg" src="${app.adminSignatureData}" alt="Admin signature">` : `<div class="sigtext">${esc(app.reviewerName||"SSACITC Admin")}</div>`;
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SSACITC Application Decision</title><style>*{box-sizing:border-box}body{font:14px/1.65 Arial,sans-serif;color:#172033;margin:0;background:#eef2f8}.sheet{width:210mm;min-height:297mm;margin:20px auto;background:white;padding:18mm 19mm;box-shadow:0 8px 30px #0002}.head{text-align:center;border-bottom:2px solid #243d75;padding-bottom:14px}.head h1{font-size:20px;line-height:1.4;color:#152650;margin:0}.head p{font-size:12px;color:#52617d;margin:4px}.title{text-align:center;font-weight:800;font-size:19px;color:#172b59;margin:22px 0 10px}.status{text-align:center;padding:10px;border:2px solid ${app.status==="approved"?"#16834c":"#bd5664"};color:${app.status==="approved"?"#16834c":"#a43a4a"};font-weight:800;letter-spacing:2px}.intro{margin:22px 0}table{width:100%;border-collapse:collapse;margin:14px 0}th,td{border:1px solid #cbd3e2;padding:9px;text-align:left;vertical-align:top}th{width:34%;background:#f3f6fc}.sign{margin:70px 0 0 auto;width:250px;text-align:center}.sigimg{display:block;object-fit:contain;max-width:220px;max-height:75px;margin:0 auto 5px}.sigtext{font-family:Georgia,serif;font-style:italic;font-size:25px;color:#18366a;margin:0 auto 8px}.line{border-top:1px solid #28344d;padding-top:7px}.foot{text-align:center;color:#68758b;border-top:1px solid #d5dbe7;margin-top:45px;padding-top:14px;font-size:11px}@page{size:A4;margin:0}.toolbar{max-width:800px;margin:16px auto;display:flex;justify-content:flex-end}.toolbar button{padding:10px 16px;background:#172d5b;color:white;border:0;border-radius:8px;font-weight:700;cursor:pointer}@media print{body{background:white}.toolbar{display:none}.sheet{margin:0;box-shadow:none;width:210mm;min-height:297mm}}@media screen and (max-width:800px){.sheet{width:100%;min-height:0;padding:25px 18px;margin:0}}</style></head><body><div class="toolbar"><button id="printDecision">Print / Save as PDF</button></div><main class="sheet"><header class="head"><h1>Safiuddin Sarker Academy and College<br>Information and Technology Club</h1><p>SSACITC · Official Application Decision</p></header><div class="title">APPLICATION DECISION LETTER</div><div class="status">${decision}</div><p class="intro">This is to confirm the decision on the application submitted to the Safiuddin Sarker Academy and College Information and Technology Club.</p><table><tr><th>Application type</th><td>${esc(APP_TYPES[app.type]||app.type)}</td></tr><tr><th>Applicant</th><td>${esc(app.applicantName||"—")}</td></tr><tr><th>Applicant email</th><td>${esc(app.applicantEmail||"—")}</td></tr><tr><th>Current position</th><td>${esc(app.currentPost||"Member")}</td></tr><tr><th>Request</th><td>${request}</td></tr><tr><th>Reason</th><td>${esc(app.reason||"—")}</td></tr><tr><th>Decision note</th><td>${esc(app.decisionNote||"—")}</td></tr><tr><th>Submitted</th><td>${new Date(app.createdAt||Date.now()).toLocaleString("en-GB")}</td></tr><tr><th>Decision date</th><td>${app.reviewedAt?new Date(app.reviewedAt).toLocaleString("en-GB"):"—"}</td></tr><tr><th>Application ID</th><td>${esc(app.id)}</td></tr></table><p>${app.status==="approved"?"The application has been approved by the club administration. Please follow any instructions shared by the committee.":"The application was reviewed by the club administration. Please contact the committee if you need clarification."}</p><div class="sign">${sig}<div class="line"><b>${esc(app.reviewerName||"SSACITC Admin")}</b><br>Admin / Authorised Representative<br>SSACITC</div></div><div class="foot">Safiuddin Sarker Academy and College Information and Technology Club · Official digital decision record</div></main></body></html>`);
+  w.document.close(); w.document.getElementById("printDecision").addEventListener("click",()=>w.print());
+};
+
+const renderApplicationArea = (container, role) => {
+  if(!container) return;
+  const cfg = role === "member" ? appSettingOpen("panelistApplications") : true;
+  const higher = role === "panelist" && !authState.admin && appSettingOpen("higherPositionApplications");
+  const leave = role === "panelist" && !authState.admin;
+  const mine=currentApplications().filter(a=>a.applicantUid===authState.user.uid);
+  container.innerHTML = `<div class="panel"><h3>Applications &amp; requests</h3><p class="muted small">Submit requests digitally and follow the Admin's decision here. Approved decisions can be printed or saved as PDF.</p>
+    <div class="app-actions">${role==="member" ? (cfg ? '<button class="btn primary" id="applyPanelist">Apply for Panelist</button>' : '<span class="chip off">Panelist applications are closed</span>') : ''}${higher ? '<button class="btn primary" id="applyHigher">Apply for Higher Positions</button>' : ''}${leave ? '<button class="btn ghost" id="applyLeave">Apply for Leave SSACITC</button>' : ''}</div>
+    <div id="applicationComposer"></div>
+    <div class="line"></div><h3>My submitted applications (${mine.length})</h3>
+    ${mine.length ? mine.map(a=>`<article class="application-card"><div class="row2"><b>${esc(APP_TYPES[a.type]||a.type)}</b><span class="status ${esc(a.status)}">${applicationStatus(a.status)}</span></div><p class="muted small">${new Date(a.createdAt||Date.now()).toLocaleString("en-GB")} · ${a.requestedPost?`Requested: ${esc(a.requestedPost)}`:a.type==="leave"?`${esc(a.leaveFrom||"")} – ${esc(a.leaveTo||"")}`:""}</p>${a.status!=="pending"?`<button class="btn ghost sm" data-decision-pdf="${esc(a.id)}">Download signed decision PDF</button>`:'<span class="muted small">Waiting for Admin review.</span>'}</article>`).join("") : '<p class="muted small">You have not submitted an application yet.</p>'}
+  </div>`;
+  const open=(type)=>drawApplicationForm(container.querySelector("#applicationComposer"),type,role);
+  if(container.querySelector("#applyPanelist")) container.querySelector("#applyPanelist").onclick=()=>open("panelist");
+  if(container.querySelector("#applyHigher")) container.querySelector("#applyHigher").onclick=()=>open("higher_position");
+  if(container.querySelector("#applyLeave")) container.querySelector("#applyLeave").onclick=()=>open("leave");
+  container.querySelectorAll("[data-decision-pdf]").forEach(b=>b.onclick=()=>{const a=mine.find(x=>x.id===b.dataset.decisionPdf);if(a)decisionPdf(a);});
+};
+
+const drawApplicationForm = (target,type,role) => {
+  if(!target) return;
+  const p=role==="panelist"?curP():curM();
+  const requestType=type==="leave"?"Leave from SSACITC":type==="higher_position"?"Higher position request":"Panelist application";
+  target.innerHTML=`<form id="applicationForm" class="application-card form"><h3>${requestType}</h3>
+    ${type!=="leave"?`<label>${type==="panelist"?"Position you want to apply for":"Position you want to move to"}<select name="requestedPost" required><option value="">Select a position</option>${PANEL_POSTS.map(x=>`<option>${esc(x)}</option>`).join("")}</select></label><label>Skills<textarea name="skills" rows="3" maxlength="600" required placeholder="Mention your relevant skills"></textarea></label><label>Your work and contribution plan<textarea name="contribution" rows="3" maxlength="700" required placeholder="What have you done, and what will you contribute?"></textarea></label><label>Supporting document / work sample (image)<input name="evidence" type="file" accept="image/*" required></label><small class="muted">Upload one clear image of your work, certificate or other supporting evidence. Keep it under 700 KB after compression.</small>`:`<div class="two"><label>Leave from<input name="leaveFrom" type="date" required></label><label>Leave until<input name="leaveTo" type="date" required></label></div>`}
+    <label>Reason for application<textarea name="reason" rows="4" maxlength="1200" required placeholder="Write your reason clearly"></textarea></label>
+    <div class="app-actions"><button class="btn primary">Submit application</button><button class="btn ghost" type="button" id="cancelApplication">Cancel</button></div><p id="appMsg" class="muted small"></p></form>`;
+  const form=target.querySelector("#applicationForm");
+  form.querySelector("#cancelApplication").onclick=()=>{target.innerHTML="";};
+  form.onsubmit=async e=>{
+    e.preventDefault(); const f=e.currentTarget, d=Object.fromEntries(new FormData(f));
+    if(!authState.user||!authState.role) return toast("Please log in again.");
+    if(type!=="leave"&&!PANEL_POSTS.includes(d.requestedPost)) return toast("Choose a valid position.");
+    if(type==="leave" && d.leaveFrom>d.leaveTo) return toast("Leave end date must not be before start date.");
+    const email=(role==="panelist"?(p.email||authState.user.email):(p.email||authState.user.email)||"").trim().toLowerCase();
+    if(!email || !email.includes("@")) return toast("Add a valid email address to your profile first.");
+    let evidenceData="", evidenceName="";
+    const file=f.querySelector('[name="evidence"]')?.files?.[0];
+    if(file){if(!file.type.startsWith("image/"))return toast("Only image files are accepted.");try{evidenceData=await imgPng(file,720);evidenceName=file.name.slice(0,100);if(evidenceData.length>420000)return toast("Image is still too large. Choose a smaller image.");}catch(err){return toast("Could not read this image.");}}
+    const appId="app_"+uid();
+    const data={id:appId,type,applicantUid:authState.user.uid,applicantRole:role,applicantName:p.name,applicantEmail:email,authEmail:(authState.user.email||"").toLowerCase(),currentPost:role==="panelist"?p.post:"Member",committeeId:role==="panelist"?authState.me.cid||"":"",requestedPost:type==="leave"?"":String(d.requestedPost||""),skills:String(d.skills||"").trim(),contribution:String(d.contribution||"").trim(),reason:String(d.reason||"").trim(),leaveFrom:String(d.leaveFrom||""),leaveTo:String(d.leaveTo||""),evidenceData,evidenceName,status:"pending",createdAt:Date.now()};
+    const submit=f.querySelector('button[type="submit"],button:not([type])'); if(submit)submit.disabled=true;
+    try{await setDoc(doc(fs,"applications",appId),data);cache.applications=[data,...db.get("applications").filter(x=>x.id!==appId)];if(role==="member"||role==="panelist")await addDoc(collection(fs,"notifs"),{to:"p",type:"application",text:`${p.name} submitted a ${APP_TYPES[type]} request.`,at:Date.now(),read:false}).catch(()=>{});toast("Application submitted to Admin.");renderApplicationArea(target.parentElement.parentElement,role);}
+    catch(err){console.error(err);if(submit)submit.disabled=false;const m=target.querySelector("#appMsg");if(m)m.textContent=err.code==="permission-denied"?"The database rules do not allow this application yet. Ask the Admin to publish the updated firestore.rules file.":"Could not submit. Check your internet connection and try again.";}
+  };
+};
+
+const renderAdminApplicationSettings = container => {
+  const draw=()=>{container.innerHTML=`<div class="panel"><div class="row2"><h3>Application controls</h3><a class="btn ghost sm" href="#p-applications">Open Admin application inbox</a></div><div class="row2"><span><b>Apply for Panelist</b><small class="muted">Allow members to apply for a panel position.</small></span><button class="btn ${appSettingOpen("panelistApplications")?"primary":"ghost"} sm" id="togglePanelistApply">${appSettingOpen("panelistApplications")?"OPEN":"CLOSED"}</button></div><div class="row2"><span><b>Apply for Higher Positions</b><small class="muted">Allow current panelists to request a position upgrade.</small></span><button class="btn ${appSettingOpen("higherPositionApplications")?"primary":"ghost"} sm" id="toggleHigherApply">${appSettingOpen("higherPositionApplications")?"OPEN":"CLOSED"}</button></div></div>`;
+    for(const [id,key] of [["togglePanelistApply","panelistApplications"],["toggleHigherApply","higherPositionApplications"]]){const b=container.querySelector("#"+id);b.onclick=async()=>{const open=!appSettingOpen(key),item={id:key,open,updatedAt:Date.now(),updatedBy:authState.user.email};try{await setDoc(doc(fs,"settings",key),item,{merge:true});cache.settings=[...db.get("settings").filter(x=>x.id!==key),item];draw();toast(`${key===`panelistApplications`?"Panelist":"Higher position"} applications ${open?"opened":"closed"}.`);}catch(e){fail(e);}};}
+  };draw();
+};
+
+let applicationTab="all";
+R["p-applications"] = pg => {
+  if(!authState.admin){pg.innerHTML='<p class="muted">Admin access required.</p>';return;}
+  const all=currentApplications(), shown=applicationTab==="all"?all:all.filter(a=>a.type===applicationTab),sig=db.get("privateSettings").find(x=>x.id==="approvalSignature");
+  pg.innerHTML=`<header class="ph"><h2>Applications inbox</h2><p class="lead">Review panelist applications, higher-position requests and leave applications. Only Admin can approve, reject or update a role.</p></header>
+    <div class="panel"><h3>Decision signature</h3><p class="muted small">Upload the Admin's signature image once. It will be included in approved/rejected decision PDFs sent to applicants.</p>${sig?.data?`<img class="application-evidence" src="${sig.data}" alt="Saved Admin signature">`:"<p class='muted small'>No signature image saved. Decision PDFs will show the Admin's typed name.</p>"}<label class="file">Choose signature image<input id="adminSigFile" type="file" accept="image/*" hidden></label><div class="btns row"><button class="btn ghost sm" id="saveAdminSig">Save signature</button><button class="btn ghost sm" id="removeAdminSig">Remove signature</button></div><p id="sigMsg" class="muted small"></p></div>
+    <div class="tabs application-tabs"><button data-app-tab="all" class="${applicationTab==="all"?"on":""}">All (${all.length})</button><button data-app-tab="panelist" class="${applicationTab==="panelist"?"on":""}">Panelist (${all.filter(a=>a.type==="panelist").length})</button><button data-app-tab="higher_position" class="${applicationTab==="higher_position"?"on":""}">Higher positions (${all.filter(a=>a.type==="higher_position").length})</button><button data-app-tab="leave" class="${applicationTab==="leave"?"on":""}">Leave (${all.filter(a=>a.type==="leave").length})</button></div>
+    ${shown.length?shown.map(a=>`<article class="application-card" data-app-id="${esc(a.id)}"><div class="row2"><b>${esc(a.applicantName)}</b><span class="status ${esc(a.status)}">${applicationStatus(a.status)}</span></div><p class="muted small">${esc(APP_TYPES[a.type]||a.type)} · ${esc(a.applicantRole)} · ${new Date(a.createdAt||Date.now()).toLocaleString("en-GB")}</p><p class="small"><b>Current:</b> ${esc(a.currentPost||"Member")} ${a.requestedPost?` · <b>Requested:</b> ${esc(a.requestedPost)}`:""}</p>${a.type==="leave"?`<p class="small"><b>Leave:</b> ${esc(a.leaveFrom||"—")} to ${esc(a.leaveTo||"—")}</p>`:""}<p class="small"><b>Reason:</b> ${esc(a.reason||"—")}</p>${a.skills?`<p class="small"><b>Skills:</b> ${esc(a.skills)}</p>`:""}${a.contribution?`<p class="small"><b>Work / contribution:</b> ${esc(a.contribution)}</p>`:""}${a.evidenceData?`<a href="${a.evidenceData}" target="_blank" rel="noopener"><img class="application-evidence" src="${a.evidenceData}" alt="Application evidence"></a>`:""}<p class="muted small">${esc(a.applicantEmail||"")} · Application ID: ${esc(a.id)}</p>${a.status==="pending"?`<label>Decision note<textarea data-decision-note rows="2" maxlength="500" placeholder="Optional message to the applicant"></textarea></label><div class="app-actions"><button class="btn primary" data-review="approve">Approve</button><button class="btn ghost" data-review="reject">Reject</button></div>`:`<p class="muted small">Reviewed by ${esc(a.reviewerName||"Admin")} · ${a.reviewedAt?new Date(a.reviewedAt).toLocaleString("en-GB"):"—"}</p><button class="btn ghost sm" data-admin-pdf>Open decision PDF</button>`}</article>`).join(""):'<div class="panel"><p class="muted">No applications in this section.</p></div>'}`;
+  pg.querySelectorAll("[data-app-tab]").forEach(b=>b.onclick=()=>{applicationTab=b.dataset.appTab;R["p-applications"](pg);});
+  const sigInput=pg.querySelector("#adminSigFile");let sigData="";
+  sigInput.onchange=async e=>{const f=e.target.files?.[0];if(!f)return;try{sigData=await imgPng(f,420);pg.querySelector("#sigMsg").textContent="Signature image ready. Click Save signature.";}catch(err){toast("Could not load signature image.");}};
+  pg.querySelector("#saveAdminSig").onclick=async()=>{if(!sigData)return toast("Choose a signature image first.");try{const item={id:"approvalSignature",data:sigData,updatedAt:Date.now()};if(sigData.length>200000)return toast("Signature image is too large. Choose a smaller image.");await setDoc(doc(fs,"privateSettings","approvalSignature"),item,{merge:true});cache.privateSettings=[...db.get("privateSettings").filter(x=>x.id!==item.id),item];toast("Admin signature saved.");R["p-applications"](pg);}catch(e){fail(e);}};
+  pg.querySelector("#removeAdminSig").onclick=async()=>{try{await deleteDoc(doc(fs,"privateSettings","approvalSignature"));cache.privateSettings=db.get("privateSettings").filter(x=>x.id!=="approvalSignature");toast("Signature removed.");R["p-applications"](pg);}catch(e){fail(e);}};
+  pg.querySelectorAll("[data-review]").forEach(b=>b.onclick=async()=>{
+    const card=b.closest("[data-app-id]"),app=all.find(x=>x.id===card.dataset.appId);if(!app||app.status!=="pending")return;
+    const approved=b.dataset.review==="approve";if(!confirm(`${approved?"Approve":"Reject"} this application?`))return;
+    const note=card.querySelector("[data-decision-note]")?.value.trim()||"",signature=db.get("privateSettings").find(x=>x.id==="approvalSignature")?.data||"";
+    const appRef=doc(fs,"applications",app.id), batch=writeBatch(fs), now=Date.now();
+    const update={status:approved?"approved":"rejected",reviewedAt:now,reviewedBy:authState.user.uid,reviewerName:authState.me?.name||"SSACITC Admin",reviewerEmail:authState.user.email||"",decisionNote:note,adminSignatureData:signature};
+    let committeeUpdate=null,staffUpdate=null;
+    try{
+      if(approved&&app.type==="panelist"){
+        if(!app.applicantEmail||!app.applicantEmail.includes("@"))throw new Error("Applicant needs a valid email address before approval.");
+        const C=committeeList(),cid="p_"+app.id,pid="SSAC-P"+String(C.length+1).padStart(2,"0"), member=members().find(m=>m.id===app.applicantUid)||{};
+        committeeUpdate={id:cid,pid,name:app.applicantName,post:app.requestedPost,group:"organizer",old:false,pop:false,email:app.applicantEmail,phone:member.phone||"",photo:member.photo||"",fb:member.fb||"",ig:member.ig||"",yt:member.yt||"",tw:member.tw||"",bio:app.contribution||"",contribution:app.contribution||"",skills:app.skills||"",approvedAt:now};
+        const loginEmail=(app.authEmail||app.applicantEmail).toLowerCase();
+        staffUpdate={id:loginEmail,email:loginEmail,uid:app.applicantUid,cid,perms:PERM_DEF[app.requestedPost]||[]};
+        batch.set(doc(fs,"committee",cid),committeeUpdate);batch.set(doc(fs,"staff",staffUpdate.id),staffUpdate);update.committeeId=cid;update.assignedPost=app.requestedPost;
+      }
+      if(approved&&app.type==="higher_position"){
+        const c=panelById(app.committeeId);if(!c)throw new Error("Panelist profile no longer exists. Check the Community page.");
+        committeeUpdate={...c,post:app.requestedPost,contribution:app.contribution||c.contribution||"",skills:app.skills||c.skills||"",bio:app.contribution||c.bio||""};
+        const loginEmail=(app.authEmail||app.applicantEmail).toLowerCase();
+        staffUpdate={id:loginEmail,email:loginEmail,uid:app.applicantUid,cid:c.id,perms:PERM_DEF[app.requestedPost]||[]};
+        batch.set(doc(fs,"committee",c.id),committeeUpdate,{merge:true});batch.set(doc(fs,"staff",staffUpdate.id),staffUpdate,{merge:true});update.assignedPost=app.requestedPost;update.committeeId=c.id;
+      }
+      if(approved&&app.type==="leave"){
+        const c=panelById(app.committeeId);if(!c)throw new Error("Panelist profile no longer exists.");
+        batch.set(doc(fs,"committee",c.id),{onLeave:true,leaveFrom:app.leaveFrom,leaveTo:app.leaveTo,leaveApplicationId:app.id},{merge:true});
+        update.committeeId=c.id;
+      }
+      batch.set(appRef,update,{merge:true});await batch.commit();
+      const changed={...app,...update};cache.applications=cache.applications.map(x=>x.id===app.id?changed:x);await addDoc(collection(fs,"notifs"),{to:app.applicantUid,type:"application_decision",text:`Your ${APP_TYPES[app.type]} request was ${approved?"approved":"not approved"}. Sign in to download the decision PDF.`,at:now,read:false}).catch(()=>{});
+      toast(approved?"Application approved. Decision recorded.":"Application rejected. Decision recorded.");R["p-applications"](pg);
+    }catch(err){console.error(err);toast(err.message||"Could not save the decision. Check the Firestore rules and try again.");}
+  });
+  pg.querySelectorAll("[data-admin-pdf]").forEach(b=>b.onclick=()=>{const app=all.find(x=>x.id===b.closest("[data-app-id]").dataset.appId);if(app)decisionPdf(app);});
+};
+
+R["panel-profile"] = pg => {
+  const person=panelById(panelProfileId);
+  if(!person){pg.innerHTML=`<header class="ph"><h2>Panelist profile</h2></header><p class="muted">Choose a person from a panel page.</p><a class="btn ghost" href="#organizing">Back to panels</a>`;return;}
+  const duty=ROLE[person.post]||"This panelist supports SSACITC activities and helps the club community grow.";
+  pg.innerHTML=`<header class="ph"><a class="lnk" href="#${grp(person)==="teacher"?"teachers":grp(person)==="executive"?"executive":"organizing"}">← Back to ${GNAME[grp(person)]} panel</a></header><div class="panel-profile-hero">${person.photo?`<img class="panel-person-photo" src="${esc(sImg(person.photo))}" alt="${esc(person.name)}">`:`<div class="panel-person-photo flex items-center justify-center text-5xl" style="background:#17264b;color:#7bdcec">${esc(ini(person.name))}</div>`}<h2>${esc(person.name)}</h2><span class="chip">${esc(person.post)}</span>${person.term?`<p class="muted small">${esc(person.term)}</p>`:""}<p class="muted small">${esc(GNAME[grp(person)])}${person.old?" · Previous panel":" · SSACITC"}</p></div>
+    <div class="panel"><h3>Role &amp; responsibilities</h3><p class="muted">${esc(duty)}</p>${dutyHtml(person)}</div>
+    <div class="panel"><h3>Work &amp; contribution to SSACITC</h3><p class="muted">${esc(person.contribution||person.bio||"This profile has not added a contribution statement yet.")}</p>${person.skills?`<h3 class="mt-4">Skills</h3><p class="muted">${esc(person.skills)}</p>`:""}</div>
+    <div class="panel"><h3>Contact</h3><dl class="kv"><dt>Email</dt><dd>${person.email?`<a class="lnk" href="mailto:${esc(person.email)}">${esc(person.email)}</a>`:"Not provided"}</dd><dt>Mobile</dt><dd>${person.phone?`<a class="lnk" href="tel:${esc(person.phone.replace(/[^+0-9]/g,""))}">${esc(person.phone)}</a>`:"Not provided"}</dd></dl>${socialsHtml(person)?`<div class="socs">${socialsHtml(person)}</div>`:'<p class="muted small">Social media usernames have not been added to this profile.</p>'}</div>`;
+};
+
+const PGP = { "p-applications": ["all"], "p-post": ["notice"], "p-requests": ["members"], "p-roster": ["members"], "p-members": ["members"], "p-attend": ["attendance"], "p-fees": ["fee"], "p-rank": ["ranking"], "p-qa": ["qa"], "p-videos": ["videos"], "p-projects": ["projects"], "p-gallery": ["gallery"], "p-cards": ["members"], "p-scan": ["attendance"], "p-depts": ["members", "progress", "attendance", "fee"], "p-member": ["members", "progress", "attendance", "fee"] };
+const PTABS = [["p-home", "Home"], ["p-applications", "Applications", "admin"], ["p-events", "Upcoming events", "admin"], ["p-post", "Notice & Post", ["notice"]], ["p-feed", "Feed"], ["p-requests", "Requests", ["members"]], ["p-attend", "Attendance", ["attendance"]], ["p-scan", "Scan attendance", ["attendance"]], ["p-attlist", "Attendance list"], ["p-fees", "Fees", ["fee"]], ["p-depts", "Members & records", PGP["p-depts"]], ["p-rank", "Ranking", ["ranking"]], ["p-qa", "Questions", ["qa"]], ["p-videos", "Videos", ["videos"]], ["p-projects", "Projects", ["projects"]], ["p-gallery", "Gallery", ["gallery"]], ["p-roster", "Add members", ["members"]], ["p-members", "All members", ["members"]], ["p-cards", "Member QR codes", ["members"]], ["p-committee", "Community", "admin"], ["p-record", "My record"], ["p-me", "My profile"], ["p-about", "About SSACITC"]];
 
 // ---------- menu, router, back button ----------
-$("#menuBtn").onclick = () => { const o = $("#nav").classList.toggle("open"); $("#menuBtn").setAttribute("aria-expanded", o); };
+$("#menuBtn").onclick = () => { const o = $("#nav").classList.toggle("open"); $("#navScrim").classList.toggle("on",o); document.body.classList.toggle("nav-open",o); $("#menuBtn").setAttribute("aria-expanded", o); };
 const pages = $$("main>section"), stack = [];
-const tabs = { m: [["m-home", "Home"], ["m-attend", "Attendance"], ["m-fees", "Fees"], ["m-dept", "Department"], ["m-record", "My record"], ["m-feed", "Feed"], ["m-notices", "Notices"], ["m-profile", "Profile"], ["m-about", "About SSACITC"]] };
+const tabs = { m: [["m-home", "Home"], ["m-attend", "Attendance"], ["m-attlist", "Attendance list"], ["m-fees", "Fees"], ["m-dept", "Department"], ["m-record", "My record"], ["m-feed", "Feed"], ["m-notices", "Notices"], ["m-profile", "Profile"], ["m-about", "About SSACITC"]] };
 const menuFor = r => r === "m" ? tabs.m : PTABS.filter(t => !t[2] || (t[2] === "admin" ? authState.admin : t[2].some(can)));
 const bn = [["m-home", "home", "Home"], ["m-attend", "check", "Attend"], ["m-fees", "cash", "Fees"], ["m-feed", "feed", "Feed"], ["m-profile", "user", "Profile"]];
 function route() {
-  let id = decodeURIComponent(location.hash.slice(1)) || "home"; const s = session();
+  let id = decodeURIComponent(location.hash.slice(1)) || "home"; const s = session(); if (id === "committee") id = "organizing"; if (/^v=/.test(id)) { vParam = id.slice(2); id = "verify"; } stopScan();
   if (/^[mp]-/.test(id) && (!s || s.role !== id[0])) return go(s ? s.role + "-home" : "login");
-  if (id === "p-committee" && !authState.admin) return go(s ? "p-home" : "login");
+  if ((id === "p-committee" || id === "p-applications" || id === "p-events") && !authState.admin) return go(s ? "p-home" : "login");
   if (PGP[id] && !PGP[id].some(can)) return go("p-home");
   const pg = pages.find(p => p.id === id) || pages[0]; id = pg.id;
   if (stack[stack.length - 1] !== id) stack.push(id);
@@ -804,22 +1428,28 @@ function route() {
   const pend = members().filter(m => m.status === "pending").length;
   $("#kebab").hidden = !app; $("#kmenu").hidden = true;
   if (app) $("#kmenu").innerHTML = menuFor(s.role).map(b => `<a href="#${b[0]}" class="${b[0] === id ? "on" : ""}">${b[1]}${b[0] === "p-requests" && pend ? `<b>${pend}</b>` : ""}</a>`).join("") + `<button id="kout">Log out</button>`;
-  $("#acts").innerHTML = s ? `<a href="#${s.role}-home">My account</a>` : (regOpen() ? `<a href="#register">Registration</a>` : "") + `<a href="#login">Log in</a>`;
-  $$("#nav>a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + id));
-  $("#nav").classList.remove("open"); window.scrollTo(0, 0);
+  $("#acts").innerHTML = s ? `<a href="#${s.role}-home">My account</a>` : (regOpen() ? `<a class="primary" href="#joinus">Join SSACITC</a>` : "") + `<div class="lg"><button type="button" class="lgb" aria-haspopup="true" aria-expanded="false">Log in ${ic("caret")}</button><div class="lgm"><a href="#member-login">${ic("user")}<span><b>Member login</b><small>ID number and password</small></span></a><a href="#panel-login">${ic("shield")}<span><b>Panel login</b><small>Panelists and admin</small></span></a></div></div>`;
+  const topLogin = $("#topLogin"); if (topLogin) { topLogin.href = s ? `#${s.role}-home` : "#login"; topLogin.textContent = s ? "My account" : "Log in"; }
+  $$("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + id));
+  $("#dd").classList.remove("open"); $("#ddb").setAttribute("aria-expanded", "false");
+  $("#ddb").classList.toggle("on", ["teachers", "executive", "organizing"].includes(id));
+  $("#nav").classList.remove("open"); $("#navScrim").classList.remove("on"); document.body.classList.remove("nav-open"); $("#menuBtn").setAttribute("aria-expanded","false"); window.scrollTo(0, 0);
 }
 $("#backBtn").onclick = () => { stack.pop(); const s = session(); go(stack.pop() || (s ? s.role + "-home" : "home")); };
+$("#ddb").onclick = e => { e.stopPropagation(); const o = $("#dd").classList.toggle("open"); $("#ddb").setAttribute("aria-expanded", o); };
+$("#acts").addEventListener("click", e => { const b = e.target.closest(".lgb"); if (!b) return; if ($("#nav").classList.contains("nav-compact") && innerWidth < 800) setNavCompact(false); b.setAttribute("aria-expanded", b.parentNode.classList.toggle("open")); if (innerWidth < 800) b.parentNode.scrollIntoView({ block: "nearest" }); });
+document.addEventListener("click", e => { const l = $("#acts .lg"); if (l && !e.target.closest(".lg")) { l.classList.remove("open"); $(".lgb", l).setAttribute("aria-expanded", "false"); } });
 $("#kebab").onclick = e => { e.stopPropagation(); const k = $("#kmenu"); k.hidden = !k.hidden; };
 $("#kmenu").onclick = e => { if (e.target.id === "kout") logout(); };
-document.addEventListener("click", () => { $("#kmenu").hidden = true; });
+document.addEventListener("click", e => { $("#kmenu").hidden = true; if (!e.target.closest("#dd")) { $("#dd").classList.remove("open"); $("#ddb").setAttribute("aria-expanded", "false"); } });
 addEventListener("hashchange", () => { if (authState.ready) route(); });
 
 // ---------- live data + sign-in state ----------
 let unsubs = [];
-const sub = (k, q) => unsubs.push(onSnapshot(q, snap => { cache[k] = snap.docs.map(d => ({ ...d.data(), id: d.id })); refresh(); }, e => console.warn(k, e.code)));
-const subStaff = () => { sub("members", collection(fs, "members")); if (can("members")) sub("roster", collection(fs, "roster")); sub("notices", collection(fs, "notices")); sub("formal", collection(fs, "formal")); sub("notifs", query(collection(fs, "notifs"), where("to", "==", "p"))); sub("records", collection(fs, "records")); sub("dposts", collection(fs, "dposts")); if (can("qa")) sub("qall", collection(fs, "questions")); };
-PUB.forEach(k => onSnapshot(k === "qa" ? query(collection(fs, "questions"), where("answered", "==", true)) : collection(fs, k), snap => { cache[k] = snap.docs.map(d => ({ ...d.data(), id: d.id })); if (k === "settings") { const a = $("main>section.active"); if (a && a.id === "register" && regShown !== regOpen()) R.register(a); } refresh(); }, e => console.warn(k, e.code)));
-const LIVE = ["home", "committee", "gallery", "p-home", "m-home", "m-profile", "m-feed", "p-feed", "m-notices", "notices", "p-requests", "p-roster", "p-members", "p-me", "ranking", "m-dept", "m-record", "p-depts", "p-member", "p-record", "contact", "projects", "p-qa", "m-attend", "m-fees", "p-videos", "p-projects"];
+const sub = (k, q) => unsubs.push(onSnapshot(q, snap => { cache[k] = snap.docs.map(d => ({ ...d.data(), id: d.id })); if (k === "members" || k === "notices") bdSoon(); refresh(); }, e => console.warn(k, e.code)));
+const subStaff = () => { sub("members", collection(fs, "members")); if (can("members")) sub("roster", collection(fs, "roster")); sub("notices", collection(fs, "notices")); sub("formal", collection(fs, "formal")); sub("notifs", query(collection(fs, "notifs"), where("to", "==", "p"))); sub("records", collection(fs, "records")); sub("dposts", collection(fs, "dposts")); sub("attlist", collection(fs, "attlist")); sub("feeitems", collection(fs, "feeitems")); if (authState.admin) { sub("applications", collection(fs, "applications")); sub("privateSettings", collection(fs, "privateSettings")); } if (can("qa")) sub("qall", collection(fs, "questions")); };
+PUB.forEach(k => onSnapshot(k === "qa" ? query(collection(fs, "questions"), where("answered", "==", true)) : collection(fs, k), snap => { cache[k] = snap.docs.map(d => ({ ...d.data(), id: d.id })); if (k === "settings") { const a = $("main>section.active"); if (a && a.id === "register") R.register(a); } refresh(); }, e => console.warn(k, e.code)));
+const LIVE = ["home", "teachers", "executive", "organizing", "panel-profile", "gallery", "p-home", "m-home", "m-profile", "m-feed", "p-feed", "m-notices", "notices", "p-requests", "p-roster", "p-members", "p-me", "ranking", "m-dept", "m-record", "p-depts", "p-member", "p-record", "contact", "projects", "p-qa", "m-attend", "m-fees", "m-attlist", "p-attlist", "p-videos", "p-projects", "p-applications", "joinus"];
 function refresh(full) {
   if (!authState.ready || authBusy) return;
   paintAll();
@@ -837,7 +1467,8 @@ onAuthStateChanged(auth, async user => {
     const em = (user.email || "").toLowerCase();
     try {
       const st = em && em !== CONFIG.adminEmail ? await getDoc(doc(fs, "staff", em)).catch(() => null) : null;
-      if ((em === CONFIG.adminEmail || (st && st.exists())) && !user.emailVerified) { sendEmailVerification(user).catch(() => {}); authState.pending = "verify"; authState.settled = true; }
+      const uidBoundStaff = !!(st && st.exists() && st.data().uid === user.uid);
+      if ((em === CONFIG.adminEmail || (st && st.exists() && !uidBoundStaff)) && !user.emailVerified) { sendEmailVerification(user).catch(() => {}); authState.pending = "verify"; authState.settled = true; }
       else if (em === CONFIG.adminEmail) {
         Object.assign(authState, { role: "p", admin: true, ref: doc(fs, "staff", em), me: { name: "Admin", post: "Admin", pid: "ADMIN" } });
         unsubs.push(onSnapshot(authState.ref, s => { authState.me = { name: "Admin", post: "Admin", pid: "ADMIN", ...(s.exists() ? s.data() : {}) }; refresh(); }));
@@ -847,12 +1478,30 @@ onAuthStateChanged(auth, async user => {
         unsubs.push(onSnapshot(st.ref, x => { const pm = (x.data() || {}).perms || []; if (JSON.stringify(pm) !== JSON.stringify(authState.perms)) { authState.perms = pm; refresh(true); } }));
         const c = await getDoc(authState.ref); authState.me = { ...(c.exists() ? c.data() : { name: em, post: "Panelist" }), cid };
         unsubs.push(onSnapshot(authState.ref, s => { if (s.exists()) { authState.me = { ...s.data(), cid }; refresh(); } }));
-        subStaff(); authState.settled = true;
+        subStaff(); sub("applications", query(collection(fs, "applications"), where("applicantUid", "==", user.uid))); authState.settled = true;
       } else {
+        let upgradeWatcherStarted = false;
         unsubs.push(onSnapshot(doc(fs, "members", user.uid), s => {
           const m = s.exists() ? { ...s.data(), id: s.id } : null, was = authState.role;
-          cache.members = m ? [m] : []; authState.unmapped = !m; authState.pending = m && m.status !== "approved" ? m.status : null; authState.role = m && m.status === "approved" ? "m" : null; authState.settled = true;
-          if (authState.role === "m" && was !== "m") { sub("notices", collection(fs, "notices")); sub("formal", collection(fs, "formal")); sub("notifs", query(collection(fs, "notifs"), where("to", "==", user.uid))); sub("dposts", collection(fs, "dposts")); sub("records", query(collection(fs, "records"), where("sid", "==", user.uid))); }
+          cache.members = m ? [m] : [];
+          // Once Admin promotes this same UID to panelist, keep the panelist role
+          // even while the member document listener continues receiving updates.
+          const alreadyPanelist = authState.role === "p" && !!authState.me?.cid;
+          authState.unmapped = !m; authState.pending = alreadyPanelist ? null : (m && m.status !== "approved" ? m.status : null);
+          if (!alreadyPanelist) { authState.role = m && m.status === "approved" ? "m" : null; authState.me = m; }
+          authState.settled = true;
+          if (authState.role === "m" && was !== "m") { sub("applications", query(collection(fs, "applications"), where("applicantUid", "==", user.uid))); sub("notices", collection(fs, "notices")); sub("formal", collection(fs, "formal")); sub("notifs", query(collection(fs, "notifs"), where("to", "==", user.uid))); sub("dposts", collection(fs, "dposts")); sub("attlist", collection(fs, "attlist")); sub("feeitems", collection(fs, "feeitems")); sub("records", query(collection(fs, "records"), where("sid", "==", user.uid))); }
+          if (authState.role === "m" && !upgradeWatcherStarted && em) {
+            upgradeWatcherStarted = true;
+            const staffRef = doc(fs, "staff", em);
+            unsubs.push(onSnapshot(staffRef, async staffSnap => {
+              if (!staffSnap.exists() || staffSnap.data().uid !== user.uid || authState.user?.uid !== user.uid) return;
+              const stData=staffSnap.data(), cRef=doc(fs,"committee",stData.cid), cSnap=await getDoc(cRef);
+              if (!cSnap.exists()) return;
+              authState.role="p"; authState.pending=null; authState.admin=false; authState.perms=stData.perms||[]; authState.ref=cRef; authState.me={...cSnap.data(),cid:stData.cid};
+              subStaff(); toast("Your panelist application was approved. Your panelist access is now active."); refresh(true);
+            }, err=>console.warn("staff upgrade watcher",err.code)));
+          }
           refresh(was !== authState.role);
         }, e => { authState.settled = true; console.warn(e.code); }));
       }
@@ -864,12 +1513,34 @@ onAuthStateChanged(auth, async user => {
 setTimeout(() => { if (!authState.ready) { authState.ready = true; document.body.classList.add("ready"); route(); } }, 3500);
 if (!fbOk) setTimeout(() => toast("Could not reach the server. Login and live data are unavailable. Check your internet and refresh."), 1200);
 
+// ---------- home: poster lightbox + typed tagline ----------
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-poster]"); if (!b) return;
+  $("#lb").innerHTML = `<img src="${esc(b.dataset.poster)}" alt="${esc(b.dataset.cap)}"><p>${esc(b.dataset.cap)}</p>`; $("#lb").hidden = false;
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#lb")) $("#lb").hidden = true; });
+(() => {
+  const el = $("#typed"); if (!el) return;
+  const words = ["learn.start()", "build.something()", "break.and.fix()", "create.together()", "innovate.every_day()"];
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { el.textContent = words[0]; return; }
+  let w = 0, i = 0, del = false;
+  const tick = () => {
+    const word = words[w];
+    el.textContent = word.slice(0, i);
+    if (!del && i < word.length) { i++; return setTimeout(tick, 85); }
+    if (!del) { del = true; return setTimeout(tick, 1400); }
+    if (i > 0) { i--; return setTimeout(tick, 35); }
+    del = false; w = (w + 1) % words.length; setTimeout(tick, 250);
+  };
+  tick();
+})();
 // ---------- background network (floating nodes, like the logo circuit) ----------
 (() => {
   const cv = $("#net"); if (!cv || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const x = cv.getContext("2d"), small = innerWidth < 600, N = small ? 26 : 48, D = small ? 110 : 150; let W, H, raf, pts = [];
   const size = () => { W = cv.width = innerWidth; H = cv.height = innerHeight; };
   size(); pts = Array.from({ length: N }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - .5) * .35, vy: (Math.random() - .5) * .35 }));
+  const GT = ["</>", "{ }", "01", "AI", "10", "#", "( )", "&&", "=>", "0x"], gl = Array.from({ length: small ? 8 : 16 }, () => ({ x: Math.random() * innerWidth, y: Math.random() * innerHeight, v: .12 + Math.random() * .3, a: .12 + Math.random() * .16, t: GT[Math.floor(Math.random() * GT.length)] }));
   const draw = () => {
     x.clearRect(0, 0, W, H);
     for (const p of pts) { p.x += p.vx; p.y += p.vy; if (p.x < 0 || p.x > W) p.vx *= -1; if (p.y < 0 || p.y > H) p.vy *= -1; }
@@ -877,8 +1548,11 @@ if (!fbOk) setTimeout(() => toast("Could not reach the server. Login and live da
       const a = pts[i]; x.fillStyle = "rgba(111,216,234,.5)"; x.beginPath(); x.arc(a.x, a.y, 1.8, 0, 6.3); x.fill();
       for (let j = i + 1; j < N; j++) { const b = pts[j], d = Math.hypot(a.x - b.x, a.y - b.y); if (d < D) { x.strokeStyle = `rgba(169,142,224,${(1 - d / D) * .32})`; x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke(); } }
     }
+    x.font = "600 13px monospace"; x.textAlign = "center";
+    for (const g of gl) { g.y -= g.v; if (g.y < -20) { g.y = H + 20; g.x = Math.random() * W; } x.fillStyle = `rgba(111,216,234,${g.a})`; x.fillText(g.t, g.x, g.y); }
     raf = requestAnimationFrame(draw);
   };
   draw(); addEventListener("resize", size);
   document.addEventListener("visibilitychange", () => { cancelAnimationFrame(raf); if (!document.hidden) draw(); });
 })();
+
