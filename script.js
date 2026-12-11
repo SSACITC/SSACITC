@@ -491,9 +491,9 @@ R.register = pg => {
       await addDoc(collection(fs, "notifs"), { to: "p", type: match ? "joined" : "apply", text: match ? `${base.name} joined. The ID matched the member list.` : `${base.name} (Class ${base.cls}) applied to join.`, at: Date.now(), read: false }).catch(() => {});
       made = null;
       base.status = match ? "approved" : "pending";
-      pg.innerHTML = `<div class="panel"><h3>Thank you, ${esc(base.name)}!</h3><p class="muted">${match ? "Your ID matched the club member list, so your account is ready." : "Your ID number is not in the member list yet, so your request went to the panelists for review."}</p><p class="msg"><b>Registration No.:</b> ${esc(base.registrationNo)}</p><p class="muted small">Download and keep your official SSACITC registration form. You can save it as a PDF.</p><div class="btns row"><button class="btn primary" id="regPdf">Download Registration Form (PDF)</button><a class="btn ghost" href="#${match ? "m-home" : "home"}">${match ? "Open my account" : "Back to home"}</a></div></div>`;
+      pg.innerHTML = `<div class="panel"><h3>Thank you, ${esc(base.name)}!</h3><p class="muted">${match ? "Your ID matched the club member list, so your account is ready." : "Your ID number is not in the member list yet, so your request went to the panelists for review."}</p><p class="msg"><b>Registration No.:</b> ${esc(base.registrationNo)}</p><p class="muted small">Download and keep your official SSACITC registration form. To log in, use the email you registered with.</p><div class="btns row"><button class="btn primary" id="regPdf">Download Registration Form (PDF)</button><a class="btn ghost" href="#${match ? "m-home" : "home"}">${match ? "Open my account" : "Back to home"}</a></div></div>`;
       $("#regPdf").onclick = e => downloadRegistrationForm(base, e.currentTarget);
-    } catch (er) { console.error(er); if (made) await made.delete().catch(() => {}); btn.disabled = false; msg("#regMsg", eMsg(er), "err"); }
+    } catch (er) { console.error(er); if (made) await made.delete().catch(() => {}); btn.disabled = false; msg("#regMsg", er.code === "permission-denied" ? "This ID is already registered, or registration is closed. Try logging in or use Forgot password." : eMsg(er), "err"); }
     setTimeout(() => { authBusy = false; }, 900);
   };
 };
@@ -512,12 +512,10 @@ R.joinus=pg=>{
 Object.assign(ERR, { "custom/photo": "Your photo could not be opened. Take a screenshot of it and choose the screenshot.", "custom/id-used": "This ID is already registered. Please log in or use Forgot password." });
 const loginDoc = async sid => { try { const s = await getDoc(doc(fs, "logins", sid)); return s.exists() ? s.data() : null; } catch (e) { return null; } };
 const maskMail = e => e.replace(/^([^@]{1,2})[^@]*/, "$1***");
-// ID number -> the member's own email; older accounts still use the club alias.
+// Members log in with their own email. An ID number only works for very old accounts (club alias email).
+// There is no public "ID -> email" lookup any more, so nobody can read a student's email from an ID.
 async function signInKey(key, pw) {
   if (key.includes("@")) return signInWithEmailAndPassword(auth, key, pw);
-  const L = await loginDoc(key);
-  if (L) try { const c = await signInWithEmailAndPassword(auth, L.email, pw); if (!L.ready) setDoc(doc(fs, "logins", key), { ...L, ready: true }).catch(() => {}); return c; }
-    catch (e) { if (L.ready || !/invalid-credential|user-not-found|wrong-password/.test(e.code)) throw e; }
   return signInWithEmailAndPassword(auth, authEmail(key), pw);
 }
 // Move an older member account to the member's own email (they confirm by email).
@@ -538,15 +536,15 @@ async function moveToOwnEmail(user) {
   } catch (e) { console.warn("email move", e.code || e.message); }
 }
 R.login = pg => {
-  pg.innerHTML = `<header class="ph"><h2>Log in</h2><p class="lead">Choose your account type.</p></header><div class="pick"><a href="#member-login"><h3>Member login</h3><p class="muted">ID number and password</p></a><a href="#panel-login"><h3>Panel login</h3><p class="muted">Panelists and admin</p></a></div>`;
+  pg.innerHTML = `<header class="ph"><h2>Log in</h2><p class="lead">Choose your account type.</p></header><div class="pick"><a href="#member-login"><h3>Member login</h3><p class="muted">Email and password</p></a><a href="#panel-login"><h3>Panel login</h3><p class="muted">Panelists and admin</p></a></div>`;
 };
 function loginPage(pg, panel) {
   let isNew = false;
   const draw = () => {
-    pg.innerHTML = `<header class="ph"><h2>${isNew ? "Create panelist account" : panel ? "Panel login" : "Member login"}</h2><p class="lead">${isNew ? "Use the email the admin added for you." : panel ? "For panelists and admin." : "Use your ID number and password."}</p></header>
+    pg.innerHTML = `<header class="ph"><h2>${isNew ? "Create panelist account" : panel ? "Panel login" : "Member login"}</h2><p class="lead">${isNew ? "Use the email the admin added for you." : panel ? "For panelists and admin." : "Use the email you registered with and your password."}</p></header>
     <form class="form lgF">${isNew
       ? `<label>Email<input name="key" type="email" required></label><label>New password (min 8)<input name="pw" type="password" minlength="8" required></label><label>Confirm password<input name="pw2" type="password" required></label><button class="btn primary">Create account</button>`
-      : `<label>${panel ? "Email" : "ID number or email"}<input name="key" ${panel ? 'type="email"' : ""} required autocomplete="username"></label><label>Password<input name="pw" type="password" required autocomplete="current-password"></label><button class="btn primary">Log in</button><a href="#forgot" class="lnk">Forgot password?</a>`}<p class="lgMsg"></p></form>
+      : `<label>${panel ? "Email" : "Email (older accounts: ID number)"}<input name="key" ${panel ? 'type="email"' : ""} required autocomplete="username"></label><label>Password<input name="pw" type="password" required autocomplete="current-password"></label><button class="btn primary">Log in</button><a href="#forgot" class="lnk">Forgot password?</a>`}<p class="lgMsg"></p></form>
     ${!panel ? `<p class="muted small">New member? <a class="lnk" href="#register">Register</a></p>`
       : isNew ? `<p class="muted small"><a class="lnk toggle" href="#">Back to log in</a></p>`
       : `<button class="btn ghost gBtn" type="button">Continue with Google</button><p class="muted small">New panelist? <a class="lnk toggle" href="#">Create account</a></p>`}`;
@@ -571,18 +569,15 @@ function loginPage(pg, panel) {
 R["member-login"] = pg => loginPage(pg, false);
 R["panel-login"] = pg => loginPage(pg, true);
 R.forgot = pg => {
-  pg.innerHTML = `<header class="ph"><h2>Reset password</h2><p class="lead">Enter your ID number or email. The reset link goes to your email.</p></header>
-  <form id="fF" class="form"><label>ID number or email<input name="key" required></label><button class="btn primary">Send reset link</button><p id="fM"></p></form>
+  pg.innerHTML = `<header class="ph"><h2>Reset password</h2><p class="lead">Enter the email you registered with. The reset link goes to it.</p></header>
+  <form id="fF" class="form"><label>Email<input name="key" type="email" required autocomplete="email"></label><button class="btn primary">Send reset link</button><p id="fM"></p></form>
   <div class="panel"><h3>No email received?</h3><p class="muted">Check the spam folder, or contact a panelist.</p><a class="btn ghost sm" href="#contact">Contact</a></div>`;
   $("#fF").onsubmit = async e => {
     e.preventDefault(); const key = new FormData(e.target).get("key").trim().toLowerCase();
     msg("#fM", "Please wait…");
     try {
       if (key.includes("@")) { await sendPasswordResetEmail(auth, key); return msg("#fM", "If an account exists for this email, a reset link was sent. Check inbox and spam.", "ok"); }
-      const L = await loginDoc(key);
-      if (L) await sendPasswordResetEmail(auth, L.email);
-      if (!L || !L.ready) await sendPasswordResetEmail(auth, authEmail(key)).catch(er => { if (!L) throw er; });
-      msg("#fM", L && L.ready ? `Reset link sent to ${maskMail(L.email)}. Check inbox and spam.` : "We could not confirm an email for this ID. Enter your email here instead. Only very old accounts get the link at the club email.", "ok");
+      msg("#fM", "Please enter the email address you registered with. If you do not remember it, contact a panelist.", "err");
     } catch (er) { msg("#fM", eMsg(er), "err"); }
   };
 };
