@@ -138,17 +138,6 @@ const msg = (sel, t, c) => { $(sel).innerHTML = `<span class="msg ${c || ""}">${
 const notif = (to, type, text) => { const n = db.get("notifs"); n.push({ id: uid(), to, type, text, at: Date.now(), read: false }); db.set("notifs", n); };
 const imgPng = (file, max = 480) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => { const i = new Image(); i.onload = () => { const k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement("canvas"); c.width = i.width * k; c.height = i.height * k; c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); res(c.toDataURL("image/webp", .85)); }; i.onerror = rej; i.src = r.result; }; r.onerror = rej; r.readAsDataURL(file); });
 const img = (file, max = 720) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => { const i = new Image(); i.onload = () => { const k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement("canvas"); c.width = i.width * k; c.height = i.height * k; c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", .72)); }; i.onerror = rej; i.src = r.result; }; r.onerror = rej; r.readAsDataURL(file); });
-async function memberPhoto(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const i = new Image(); i.src = url; await i.decode();
-    const k = Math.min(1, 420 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement("canvas");
-    c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k); c.getContext("2d").drawImage(i, 0, 0, c.width, c.height);
-    return c.toDataURL("image/jpeg", .75);
-  } catch (e) {
-    throw { code: "custom/photo" };
-  } finally { URL.revokeObjectURL(url); }
-}
 const logout = () => { signOut(auth).then(() => { toast("Logged out"); go("home"); }); };
 
 // ---------- icons ----------
@@ -266,58 +255,180 @@ const ERR = { "auth/invalid-credential": "Wrong ID/email or password.", "auth/wr
 const eMsg = e => ERR[e.code] || "Something went wrong: " + (e.code || e.message || "please try again");
 let regShown = true;
 const regOpen = () => { const x = db.get("settings").find(v => v.id === "reg"); return !x || x.open !== false; };
-// Registration confirmation form: open the browser print dialog so the student can save a PDF.
+// ===== Registration form -> real PDF file =====
+// The form is drawn on a canvas (any language, any font the page already loaded), saved as a high-quality JPEG
+// and wrapped in a one-page A4 PDF. No pop-up, no print dialog, and it looks the same on every phone.
 const makeRegistrationNo = () => {
   const y = new Date().getFullYear();
-  const token = Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `SSACITC-REG-${y}-${token}`;
+  const b = new Uint8Array(6); crypto.getRandomValues(b);
+  const token = Array.from(b, x => (x % 36).toString(36)).join("").toUpperCase();
+  return `SSACITC-REG-${y}-${Date.now().toString(36).toUpperCase().slice(-4)}${token}`;
 };
 const registrationStatus = m => m.status === "approved" ? "Registered / Member-list matched" : "Pending committee review";
-function downloadRegistrationForm(m) {
-  const w = window.open("", "_blank");
-  if (!w) return toast("Allow pop-ups to open your registration form.");
+const REG_FONT = '"Noto Sans Bengali", Manrope, Arial, Helvetica, sans-serif';
+const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+const pdfFromJpeg = (jpeg, w, h, title) => {
+  const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
+  const push = b => { const u = typeof b === "string" ? enc.encode(b) : b; parts.push(u); len += u.length; };
+  const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n${body}\nendobj\n`); };
+  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 4 0 R >> /ProcSet [/PDF /ImageC] >> /Contents 5 0 R >>");
+  offs[4] = len; push(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`); push(jpeg); push("\nendstream\nendobj\n");
+  const content = "q 595.28 0 0 841.89 0 0 cm /Im0 Do Q";
+  obj(5, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  obj(6, `<< /Title (${String(title).replace(/[^A-Za-z0-9 _.-]/g, "")}) /Producer (SSACITC) >>`);
+  const xref = len; let x = "xref\n0 7\n0000000000 65535 f \n";
+  for (let i = 1; i <= 6; i++) x += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+  push(x + `trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: "application/pdf" });
+};
+async function registrationPdf(m) {
+  const S = 1.5625, W = 794, H = 1123, M = 45, CW = W - 2 * M; // A4 at 150 dpi (CSS px x 1.5625)
+  const cv = document.createElement("canvas"); cv.width = Math.round(W * S); cv.height = Math.round(H * S);
+  const c = cv.getContext("2d"); c.scale(S, S); c.textBaseline = "top";
+  const clean = v => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim() || "—";
   const date = new Date(m.registeredAt || m.at || Date.now()).toLocaleDateString("en-GB");
-  const val = x => esc(x || "—");
-  w.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SSACITC Membership Registration</title>
-  <style>
-  *{box-sizing:border-box}body{font:12px/1.45 Arial,sans-serif;color:#17213d;margin:0;background:#eef1f7}
-  .toolbar{max-width:210mm;margin:14px auto;display:flex;justify-content:flex-end;gap:8px}
-  button{border:0;border-radius:7px;padding:10px 16px;background:#14234b;color:white;font-weight:700}
-  .sheet{width:210mm;min-height:297mm;margin:0 auto 20px;background:#fff;padding:12mm 12mm 10mm;box-shadow:0 8px 30px #0002}
-  .head{background:#0c1535;color:white;padding:15px 18px;display:flex;align-items:center;gap:16px;border-bottom:5px solid #77cfe0}
-  .head img.logo{width:78px;height:78px;object-fit:contain}.head h1{font-size:20px;line-height:1.2;margin:0 0 5px}.head p{margin:0;color:#9de1ed;font-size:12px}
-  .formno{margin-left:auto;align-self:flex-start;font-size:10px;white-space:nowrap}
-  .section{background:#101a3c;color:#fff;padding:6px 10px;margin:15px 0 9px;border-left:5px solid #68c9d9;font-weight:bold}
-  .personal{display:grid;grid-template-columns:1fr 1fr 92px;gap:8px 12px}.field{min-height:43px}.field.wide{grid-column:span 2}.field label{display:block;color:#59647d;font-size:10px;margin-bottom:3px}.value{min-height:27px;border:1px solid #b9bfd0;border-radius:4px;background:#f4f5fa;padding:5px 7px;overflow-wrap:anywhere}
-  .photo{grid-column:3;grid-row:1 / span 4;border:1px dashed #aab2c7;border-radius:6px;min-height:125px;display:flex;align-items:center;justify-content:center;padding:5px;color:#69738a;text-align:center;font-size:10px}.photo img{max-width:100%;max-height:125px;object-fit:contain}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}.why{min-height:74px;white-space:pre-wrap}
-  .declaration{display:flex;gap:8px;align-items:flex-start;margin:12px 0 30px}.tick{width:14px;height:14px;border:1px solid #25304c;flex:none}
-  .signs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:25px;margin:30px 0 18px}.line{border-top:1px solid #65708a;padding-top:4px;color:#667089;font-size:10px}
-  .office{border:1px dashed #9da8c0;background:#f5f6fb;padding:10px;border-radius:6px;font-size:10px}
-  .foot{border-top:1px solid #d5d9e4;margin-top:24px;padding-top:8px;color:#667089;font-size:9px;display:flex;justify-content:space-between}
-  @page{size:A4;margin:0}@media print{body{background:#fff}.toolbar{display:none}.sheet{margin:0;box-shadow:none;width:210mm;min-height:297mm;page-break-after:avoid}}
-  @media screen and (max-width:760px){.sheet{width:100%;min-height:0;padding:16px}.head h1{font-size:16px}.toolbar{padding:0 12px}}
-  </style></head><body><div class="toolbar"><button id="savePdf">Download / Save as PDF</button><button id="closePdf">Close</button></div>
-  <main class="sheet"><header class="head"><img class="logo" src="logo.jpg" alt="SSACITC"><div><h1>MEMBERSHIP REGISTRATION</h1><p>SSAC Information Technology Club</p><p>Explore ideas. Develop skills. Build alongside others.</p></div><div class="formno">FORM NO: ${val(m.registrationNo)}</div></header>
-  <div class="section">1. PERSONAL INFORMATION</div>
-  <div class="personal">
-   <div class="field wide"><label>Full name</label><div class="value">${val(m.name)}</div></div>
-   <div class="photo">${m.photoURL ? `<img src="${esc(m.photoURL)}" alt="Applicant photograph">` : "Applicant photograph"}</div>
-   <div class="field"><label>Roll</label><div class="value">${val(m.roll)}</div></div><div class="field"><label>Class</label><div class="value">${val(m.cls)}</div></div>
-   <div class="field"><label>ID number (10 digits)</label><div class="value">${val(m.sid)}</div></div><div class="field"><label>Date of birth (DD / MM / YYYY)</label><div class="value">${val(m.birth ? new Date(m.birth+"T00:00:00").toLocaleDateString("en-GB") : "")}</div></div>
-   <div class="field"><label>Mobile (WhatsApp)</label><div class="value">${val(m.phone)}</div></div><div class="field"><label>Email</label><div class="value">${val(m.email)}</div></div>
-  </div>
-  <div class="section">2. CLUB PREFERENCE</div>
-  <div class="two"><div class="field"><label>Department</label><div class="value">${val(m.dept)}</div></div><div class="field"><label>Section (what you want to learn)</label><div class="value">${val(m.learn)}</div></div></div>
-  <div class="field" style="margin-top:8px"><label>Why do you want to join?</label><div class="value why">${val(m.why)}</div></div>
-  <div class="section">3. DECLARATION</div>
-  <div class="declaration"><span class="tick">✓</span><span>I have read the rules of SSACITC and agree to follow them. The information above is true to the best of my knowledge.</span></div>
-  <div class="signs"><div class="line">Applicant signature</div><div class="line">Date: ${date}</div><div class="line">Authorised by (Club Executive)</div></div>
-  <div class="office"><b>FOR OFFICE USE ONLY</b><p>Member ID: __________________ &nbsp;&nbsp; Received on: ${date} &nbsp;&nbsp; Status: ${m.status === "approved" ? "Approved" : "Pending"} / Rejected</p><small>Registration status: ${val(registrationStatus(m))}</small></div>
-  <div class="foot"><span>ssacitc.github.io/Ssac1978</span><span>Build | AI & Create | Robotics | Web & Design</span></div></main></body></html>`);
-  w.document.close();
-  w.document.getElementById("savePdf").addEventListener("click", () => w.print());
-  w.document.getElementById("closePdf").addEventListener("click", () => w.close());
+  const birth = m.birth && /^\d{4}-\d{2}-\d{2}$/.test(m.birth) ? new Date(m.birth + "T00:00:00").toLocaleDateString("en-GB") : "";
+  const V = { name: clean(m.name), roll: clean(m.roll), cls: clean(m.cls), sid: clean(m.sid), birth: clean(birth), phone: clean(m.phone), email: clean(m.email), dept: clean(m.dept), learn: clean(m.learn), why: String(m.why ?? "").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim() || "—", no: clean(m.registrationNo) };
+  const status = m.status === "approved" ? "Approved" : "Pending";
+  try { // make sure the page fonts are ready for these exact characters (Bengali names included)
+    const sample = Object.values(V).join(" ") + " MEMBERSHIP REGISTRATION";
+    await Promise.race([Promise.all([document.fonts.load(`400 12px ${REG_FONT}`, sample), document.fonts.load(`700 12px ${REG_FONT}`, sample)]), new Promise(r => setTimeout(r, 2500))]);
+  } catch (e) { /* system fonts are used instead */ }
+  const logo = await loadImg("logo.jpg").catch(() => null);
+  const photo = sImg(m.photoURL) ? await loadImg(m.photoURL).catch(() => null) : null;
+  const font = (px, w = 400) => { c.font = `${w} ${px}px ${REG_FONT}`; };
+  const seg = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+  const chars = w => seg ? [...seg.segment(w)].map(s => s.segment) : [...w];
+  const wrap = (t, maxW, max = 99) => {
+    const out = [];
+    for (const para of String(t).split(/\r?\n/)) {
+      let line = "";
+      const add = w => {
+        const test = line ? line + " " + w : w;
+        if (c.measureText(test).width <= maxW) { line = test; return; }
+        if (line) { out.push(line); line = ""; }
+        if (c.measureText(w).width <= maxW) { line = w; return; }
+        for (const ch of chars(w)) { if (c.measureText(line + ch).width > maxW) { out.push(line); line = ch; } else line += ch; }
+      };
+      para.split(/\s+/).filter(Boolean).forEach(add); out.push(line);
+    }
+    if (out.length > max) { out.length = max; let l = out[max - 1]; while (l && c.measureText(l + "…").width > maxW) l = l.slice(0, -1); out[max - 1] = l + "…"; }
+    return out;
+  };
+  const rr = (x, y, w, h, r) => { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); };
+  const LH = 15;
+  const boxH = (val, w, max = 3) => { font(12); return Math.max(27, wrap(val, w - 16, max).length * LH + 12); };
+  const field = (label, val, x, y, w, h, max = 3) => {
+    font(10); c.fillStyle = "#59647d"; c.fillText(label, x, y);
+    const by = y + 14; rr(x, by, w, h, 4); c.fillStyle = "#f4f5fa"; c.fill(); c.lineWidth = 1; c.strokeStyle = "#b9bfd0"; c.stroke();
+    font(12); c.fillStyle = "#17213d"; wrap(val, w - 16, max).forEach((l, i) => c.fillText(l, x + 8, by + 6 + i * LH));
+  };
+  c.fillStyle = "#fff"; c.fillRect(0, 0, W, H);
+  let y = M;
+  // header
+  c.fillStyle = "#0c1535"; c.fillRect(M, y, CW, 108); c.fillStyle = "#77cfe0"; c.fillRect(M, y + 108, CW, 5);
+  if (logo) { const k = Math.min(78 / logo.naturalWidth, 78 / logo.naturalHeight), lw = logo.naturalWidth * k, lh = logo.naturalHeight * k; c.drawImage(logo, M + 18 + (78 - lw) / 2, y + 15 + (78 - lh) / 2, lw, lh); }
+  const hx = M + 112; c.fillStyle = "#fff"; font(20, 700); c.fillText("MEMBERSHIP REGISTRATION", hx, y + 23);
+  c.fillStyle = "#9de1ed"; font(12); c.fillText("SSAC Information Technology Club", hx, y + 55); c.fillText("Explore ideas. Develop skills. Build alongside others.", hx, y + 73);
+  c.fillStyle = "#fff"; font(10); c.textAlign = "right"; c.fillText("FORM NO: " + V.no, M + CW - 14, y + 14); c.textAlign = "left";
+  y += 113;
+  const section = t => { y += 15; c.fillStyle = "#101a3c"; c.fillRect(M, y, CW, 29); c.fillStyle = "#68c9d9"; c.fillRect(M, y, 5, 29); c.fillStyle = "#fff"; font(12, 700); c.fillText(t, M + 15, y + 8); y += 29 + 9; };
+  // 1. personal information (photo box is a 1:1 square)
+  section("1. PERSONAL INFORMATION");
+  const leftW = CW - 130 - 12, colW = (leftW - 12) / 2, c2 = M + colW + 12, top = y;
+  const pair = (l1, v1, l2, v2) => { const h = Math.max(boxH(v1, colW), boxH(v2, colW)); field(l1, v1, M, y, colW, h); field(l2, v2, c2, y, colW, h); y += 14 + h + 8; };
+  { const h = boxH(V.name, leftW); field("Full name", V.name, M, y, leftW, h); y += 14 + h + 8; }
+  pair("Roll", V.roll, "Class", V.cls); pair("ID number (10 digits)", V.sid, "Date of birth (DD / MM / YYYY)", V.birth); pair("Mobile (WhatsApp)", V.phone, "Email", V.email);
+  const px = M + CW - 130;
+  c.save(); c.setLineDash([4, 3]); c.lineWidth = 1; c.strokeStyle = "#aab2c7"; rr(px + .5, top + .5, 129, 129, 6); c.stroke(); c.restore();
+  if (photo) {
+    const sw = Math.min(photo.naturalWidth, photo.naturalHeight), sx = (photo.naturalWidth - sw) / 2, sy = (photo.naturalHeight - sw) / 2;
+    c.save(); rr(px + 5, top + 5, 120, 120, 3); c.clip(); c.fillStyle = "#fff"; c.fillRect(px + 5, top + 5, 120, 120); c.drawImage(photo, sx, sy, sw, sw, px + 5, top + 5, 120, 120); c.restore();
+  } else { c.fillStyle = "#69738a"; font(10); c.textAlign = "center"; c.fillText("Applicant photograph", px + 65, top + 60); c.textAlign = "left"; }
+  c.fillStyle = "#69738a"; font(9); c.textAlign = "center"; c.fillText("Applicant photograph (1:1)", px + 65, top + 136); c.textAlign = "left";
+  // 2. club preference
+  section("2. CLUB PREFERENCE");
+  { const w2 = (CW - 12) / 2, h = Math.max(boxH(V.dept, w2), boxH(V.learn, w2)); field("Department", V.dept, M, y, w2, h); field("Section (what you want to learn)", V.learn, M + w2 + 12, y, w2, h); y += 14 + h + 8; }
+  font(12); { const lines = wrap(V.why, CW - 16, 10).length, h = Math.max(74, lines * LH + 12); field("Why do you want to join?", V.why, M, y, CW, h, 10); y += 14 + h; }
+  // 3. declaration
+  section("3. DECLARATION");
+  c.lineWidth = 1; c.strokeStyle = "#25304c"; c.strokeRect(M + .5, y + 1.5, 13, 13);
+  c.lineWidth = 2; c.beginPath(); c.moveTo(M + 3, y + 8.5); c.lineTo(M + 6.5, y + 12); c.lineTo(M + 12, y + 4); c.stroke();
+  font(12); c.fillStyle = "#17213d"; const dl = wrap("I have read the rules of SSACITC and agree to follow them. The information above is true to the best of my knowledge.", CW - 22);
+  dl.forEach((l, i) => c.fillText(l, M + 22, y + i * 17)); y += dl.length * 17 + 18;
+  // signatures
+  const sw3 = (CW - 50) / 3, ly = y + 42; c.lineWidth = 1; c.strokeStyle = "#65708a"; font(10); c.fillStyle = "#667089";
+  ["Applicant signature", "Date: " + date, "Authorised by (Club Executive)"].forEach((t, i) => { const x = M + i * (sw3 + 25); c.beginPath(); c.moveTo(x, ly + .5); c.lineTo(x + sw3, ly + .5); c.stroke(); c.fillText(t, x, ly + 5); });
+  y = ly + 5 + 13 + 22;
+  // office use
+  c.save(); c.setLineDash([4, 3]); rr(M + .5, y + .5, CW - 1, 72, 6); c.fillStyle = "#f5f6fb"; c.fill(); c.strokeStyle = "#9da8c0"; c.stroke(); c.restore();
+  c.fillStyle = "#17213d"; font(10, 700); c.fillText("FOR OFFICE USE ONLY", M + 10, y + 10);
+  font(10); c.fillText(`Member ID: __________________    Received on: ${date}    Status: ${status} / Rejected`, M + 10, y + 31);
+  c.fillStyle = "#667089"; font(9); c.fillText("Registration status: " + registrationStatus(m), M + 10, y + 51);
+  y += 72;
+  // footer
+  const fy = H - M - 20; c.fillStyle = "#d5d9e4"; c.fillRect(M, fy, CW, 1); c.fillStyle = "#667089"; font(9);
+  c.fillText("ssacitc.github.io/Ssac1978", M, fy + 9); c.textAlign = "right"; c.fillText("Build | AI & Create | Robotics | Web & Design", M + CW, fy + 9); c.textAlign = "left";
+  if (y > fy - 6) console.warn("registration PDF: content is close to the footer", y, fy);
+  const jpg = await new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error("canvas export failed")), "image/jpeg", .92));
+  return pdfFromJpeg(new Uint8Array(await jpg.arrayBuffer()), cv.width, cv.height, V.no);
+}
+async function downloadRegistrationForm(m, btn) {
+  const label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Preparing your PDF…"; }
+  try {
+    const blob = await registrationPdf(m), url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = `SSACITC-Registration-${String(m.registrationNo || "form").replace(/[^A-Za-z0-9_-]/g, "")}.pdf`; a.rel = "noopener";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast("Registration form PDF downloaded");
+  } catch (e) { console.error(e); toast("Could not create the PDF. Please try again."); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
+}
+
+// ===== 1:1 photo cropper (drag to move, slider to zoom) =====
+const CROP_VIEW = 320, PHOTO_PX = 400;
+function photoCropper(root) {
+  const inp = $("[name=photo]", root), box = $(".cropbox", root), cv = $(".cropcv", root), zoom = $(".cropzoom", root), ctx = cv.getContext("2d");
+  const st = { img: null, z: 1, x: 0, y: 0 };
+  const scale = () => CROP_VIEW / Math.min(st.img.naturalWidth, st.img.naturalHeight) * st.z;
+  const clamp = () => { const s = scale(); st.x = Math.min(0, Math.max(CROP_VIEW - st.img.naturalWidth * s, st.x)); st.y = Math.min(0, Math.max(CROP_VIEW - st.img.naturalHeight * s, st.y)); };
+  const paint = () => {
+    if (!st.img) return; const s = scale();
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, CROP_VIEW, CROP_VIEW); ctx.drawImage(st.img, st.x, st.y, st.img.naturalWidth * s, st.img.naturalHeight * s);
+    ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1; ctx.beginPath();
+    [1, 2].forEach(i => { const p = CROP_VIEW / 3 * i; ctx.moveTo(p, 0); ctx.lineTo(p, CROP_VIEW); ctx.moveTo(0, p); ctx.lineTo(CROP_VIEW, p); }); ctx.stroke();
+  };
+  const reset = () => { st.img = null; box.hidden = true; inp.value = ""; };
+  inp.addEventListener("change", async () => {
+    const f = inp.files[0]; if (!f) return reset();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(f.type) || f.size > 2 * 1024 * 1024) { reset(); return msg("#regMsg", "Choose a JPG, PNG or WEBP photo up to 2 MB.", "err"); }
+    const url = URL.createObjectURL(f);
+    try {
+      const i = new Image(); i.src = url; await i.decode();
+      if (Math.min(i.naturalWidth, i.naturalHeight) < 200) { reset(); return msg("#regMsg", "The photo is too small. Use one that is at least 200 × 200 pixels.", "err"); }
+      st.img = i; st.z = 1; zoom.value = "1"; const s = scale(); st.x = (CROP_VIEW - i.naturalWidth * s) / 2; st.y = (CROP_VIEW - i.naturalHeight * s) / 2;
+      box.hidden = false; $("#regMsg").innerHTML = ""; paint();
+    } catch (e) { reset(); msg("#regMsg", ERR["custom/photo"], "err"); } finally { URL.revokeObjectURL(url); }
+  });
+  zoom.addEventListener("input", () => {
+    if (!st.img) return; const o = scale(), cx = (CROP_VIEW / 2 - st.x) / o, cy = (CROP_VIEW / 2 - st.y) / o;
+    st.z = +zoom.value; const n = scale(); st.x = CROP_VIEW / 2 - cx * n; st.y = CROP_VIEW / 2 - cy * n; clamp(); paint();
+  });
+  let drag = null;
+  cv.addEventListener("pointerdown", e => { if (!st.img) return; drag = { px: e.clientX, py: e.clientY, x: st.x, y: st.y }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", e => { if (!drag) return; const f = CROP_VIEW / cv.getBoundingClientRect().width; st.x = drag.x + (e.clientX - drag.px) * f; st.y = drag.y + (e.clientY - drag.py) * f; clamp(); paint(); });
+  ["pointerup", "pointercancel"].forEach(t => cv.addEventListener(t, () => { drag = null; }));
+  return {
+    ready: () => !!st.img,
+    output() { // exactly 400 x 400, white background, re-encoded (strips metadata and anything hidden in the file)
+      const o = document.createElement("canvas"); o.width = o.height = PHOTO_PX; const g = o.getContext("2d"), k = PHOTO_PX / CROP_VIEW, s = scale() * k;
+      g.fillStyle = "#fff"; g.fillRect(0, 0, PHOTO_PX, PHOTO_PX); g.drawImage(st.img, st.x * k, st.y * k, st.img.naturalWidth * s, st.img.naturalHeight * s);
+      return o.toDataURL("image/jpeg", .85);
+    }
+  };
 }
 
 R.register = pg => {
@@ -325,26 +436,39 @@ R.register = pg => {
   if (!regShown) { pg.innerHTML = `<header class="ph"><h2>Registration is closed</h2><p class="lead">New registrations are not open right now. Existing members and panelists can log in.</p></header><a class="btn primary" href="#login">Log in</a>`; return; }
   pg.innerHTML = `<header class="ph"><h2>Registration</h2><p class="lead">Use the ID number of your club form. If it is in the member list you can log in at once. Otherwise a panelist reviews your request.</p></header>
   <details class="rule-box"><summary>Read the registration rules</summary>${rulesList()}</details>
-  <form id="regF" class="form"><div class="two"><label>Name<input name="name" required></label><label>Roll<input name="roll" inputmode="numeric" required></label></div>
+  <form id="regF" class="form"><div class="two"><label>Name<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label><label>Roll<input name="roll" inputmode="numeric" required maxlength="4" pattern="[0-9]{1,4}" title="Digits only"></label></div>
   <div class="two"><label>Class<select name="cls" required><option value="">Select</option>${[6, 7, 8, 9, 10, 11, 12].map(c => `<option value="${c}">Class ${c}</option>`).join("")}</select></label><label>ID number (10 digits)<input name="sid" required inputmode="numeric" maxlength="10" pattern="[0-9]{10}" title="Exactly 10 digits"></label></div>
-  <div class="two"><label>Mobile (WhatsApp)<input name="phone" type="tel" required></label><label>Email<input name="email" type="email" required></label></div>
+  <div class="two"><label>Mobile (WhatsApp)<input name="phone" type="tel" required inputmode="numeric" maxlength="14" pattern="(\\+?88)?01[3-9][0-9]{8}" title="e.g. 01712345678" autocomplete="tel"></label><label>Email<input name="email" type="email" required maxlength="100" autocomplete="email"></label></div>
   <label>Date of birth<input name="birth" type="date" required max="${todayStr()}"></label>
-  <label>Applicant photo (JPG, PNG or WEBP; maximum 2 MB)<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required><small class="muted">Upload a clear passport-size photograph. Maximum file size: 2 MB.</small></label>
-  <label>Why do you want to join?<textarea name="why" rows="4" required placeholder="Write in detail"></textarea></label>
+  <div class="photo-field"><label>Applicant photo (JPG, PNG or WEBP; maximum 2 MB)<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required><small class="muted">Use a clear, front-facing photo. It is saved as a square (1:1) picture.</small></label><div class="cropbox" hidden><canvas class="cropcv" width="320" height="320" aria-label="Photo crop area"></canvas><label class="cropz">Zoom<input class="cropzoom" type="range" min="1" max="3" step="0.01" value="1"></label><small class="muted">Drag the photo to move it. Use the slider to zoom. The whole square is what will be saved.</small></div></div>
+  <label>Why do you want to join?<textarea name="why" rows="4" required minlength="10" maxlength="500" placeholder="Write in detail (10 to 500 characters)"></textarea></label>
   <div class="two"><label>Department<select name="dept" required><option value="">Select</option>${Object.keys(CONFIG.depts).map(d => `<option>${d}</option>`).join("")}</select></label><label>Section (what you want to learn)<select name="learn" required disabled><option value="">Select department first</option></select></label></div>
-  <div class="two"><label>Password<input name="pw" type="password" minlength="8" required></label><label>Confirm password<input name="pw2" type="password" required></label></div>
+  <div class="two"><label>Password<input name="pw" type="password" minlength="8" maxlength="128" required autocomplete="new-password"></label><label>Confirm password<input name="pw2" type="password" maxlength="128" required autocomplete="new-password"></label></div>
   <label class="chk"><input type="checkbox" name="agree" required> I have read the rules and agree to follow them.</label><button class="btn primary">Submit registration</button><p id="regMsg"></p></form>`;
   const dsel = $("[name=dept]", pg), lsel = $("[name=learn]", pg);
+  const crop = photoCropper(pg);
   dsel.onchange = () => { const L = CONFIG.depts[dsel.value] || []; lsel.innerHTML = `<option value="">${L.length ? "Select" : "Select department first"}</option>` + L.map(l => `<option>${l}</option>`).join(""); lsel.disabled = !L.length; };
   $("#regF").onsubmit = async e => {
-    e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)); const photoFile = f.elements.photo.files[0]; delete d.photo; if (!photoFile || !["image/jpeg","image/png","image/webp"].includes(photoFile.type) || photoFile.size > 2 * 1024 * 1024) return msg("#regMsg", "Choose a JPG, PNG or WEBP photo up to 2 MB.", "err"); d.email = d.email.trim().toLowerCase(); d.sid = d.sid.trim().toLowerCase();
+    e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)); delete d.photo;
+    const one = v => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    d.name = one(d.name); d.roll = one(d.roll); d.why = String(d.why || "").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim(); d.email = one(d.email).toLowerCase(); d.sid = one(d.sid).toLowerCase();
+    if (!crop.ready()) return msg("#regMsg", "Choose your photo and place your face inside the square.", "err");
+    if (d.name.length < 2 || d.name.length > 60) return msg("#regMsg", "Enter your full name (2 to 60 characters).", "err");
+    if (!/^\d{1,4}$/.test(d.roll)) return msg("#regMsg", "Roll must be a number.", "err");
+    if (!["6", "7", "8", "9", "10", "11", "12"].includes(d.cls)) return msg("#regMsg", "Choose your class.", "err");
     if (!/^\d{10}$/.test(d.sid)) return msg("#regMsg", "ID number must be exactly 10 digits.", "err");
+    if (!/^1[3-9]\d{8}$/.test(dg(d.phone))) return msg("#regMsg", "Enter a valid Bangladeshi mobile number, like 01712345678.", "err");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email) || d.email.length > 100) return msg("#regMsg", "That email does not look right.", "err");
+    if (!okBirth(d.birth)) return msg("#regMsg", "Please enter your real date of birth.", "err");
+    if (!CONFIG.depts[d.dept] || !CONFIG.depts[d.dept].includes(d.learn)) return msg("#regMsg", "Choose a department and a section.", "err");
+    if (d.why.length < 10 || d.why.length > 500) return msg("#regMsg", "Write 10 to 500 characters about why you want to join.", "err");
+    if (!d.agree) return msg("#regMsg", "Please accept the rules to continue.", "err");
     if (!strongPw(d.pw)) return msg("#regMsg", PW_HINT, "err");
     if (d.pw !== d.pw2) return msg("#regMsg", "Passwords do not match.", "err");
     const btn = $("button.primary", f); btn.disabled = true; msg("#regMsg", "Please wait…"); authBusy = true;
     let made = null;
     try {
-      const photoURL = await memberPhoto(photoFile);
+      const photoURL = crop.output(); if (!sImg(photoURL)) throw { code: "custom/photo" };
       if (await loginDoc(d.sid)) throw { code: "custom/id-used" };
       // an older account may already hold this ID
       try { const t = await createUserWithEmailAndPassword(auth, authEmail(d.sid), d.pw); await t.user.delete(); }
@@ -359,7 +483,7 @@ R.register = pg => {
         cred = c;
       }
       const id = cred.user.uid;
-            const base = { id, photoURL, sid: d.sid, name: d.name.trim(), roll: d.roll.trim(), cls: d.cls, phone: d.phone.trim(), phone10: dg(d.phone), email: d.email, why: d.why.trim(), birth: okBirth(d.birth) ? d.birth : "", dept: d.dept, learn: d.learn, prog: [], at: Date.now(), registeredAt: Date.now(), registrationNo: makeRegistrationNo() };
+            const base = { id, photoURL, sid: d.sid, name: d.name, roll: d.roll, cls: d.cls, phone: "0" + dg(d.phone), phone10: dg(d.phone), email: d.email, why: d.why, birth: d.birth, dept: d.dept, learn: d.learn, prog: [], at: Date.now(), registeredAt: Date.now(), registrationNo: makeRegistrationNo() };
       let match = true;
       try { await setDoc(doc(fs, "members", id), { ...base, status: "approved", mid: d.sid, how: "list", decidedAt: Date.now(), decidedBy: "Member list" }); }
       catch (er) { match = false; await setDoc(doc(fs, "members", id), { ...base, status: "pending" }); }
@@ -368,7 +492,7 @@ R.register = pg => {
       made = null;
       base.status = match ? "approved" : "pending";
       pg.innerHTML = `<div class="panel"><h3>Thank you, ${esc(base.name)}!</h3><p class="muted">${match ? "Your ID matched the club member list, so your account is ready." : "Your ID number is not in the member list yet, so your request went to the panelists for review."}</p><p class="msg"><b>Registration No.:</b> ${esc(base.registrationNo)}</p><p class="muted small">Download and keep your official SSACITC registration form. You can save it as a PDF.</p><div class="btns row"><button class="btn primary" id="regPdf">Download Registration Form (PDF)</button><a class="btn ghost" href="#${match ? "m-home" : "home"}">${match ? "Open my account" : "Back to home"}</a></div></div>`;
-      $("#regPdf").onclick = () => downloadRegistrationForm(base);
+      $("#regPdf").onclick = e => downloadRegistrationForm(base, e.currentTarget);
     } catch (er) { console.error(er); if (made) await made.delete().catch(() => {}); btn.disabled = false; msg("#regMsg", eMsg(er), "err"); }
     setTimeout(() => { authBusy = false; }, 900);
   };
@@ -399,7 +523,12 @@ async function signInKey(key, pw) {
 // Move an older member account to the member's own email (they confirm by email).
 async function moveToOwnEmail(user) {
   try {
-    if (!isMemberMail(user.email) || localStorage.getItem("moved-" + user.uid)) return;
+    if (!isMemberMail(user.email)) {
+      const mine = (await getDoc(doc(fs, "members", user.uid))).data();
+      if (mine && mine.sid && !(await loginDoc(mine.sid))) await setDoc(doc(fs, "logins", mine.sid), { email: user.email.toLowerCase(), uid: user.uid, ready: true });
+      return;
+    }
+    if (localStorage.getItem("moved-" + user.uid)) return;
     const s = await getDoc(doc(fs, "members", user.uid)), m = s.data();
     if (!m || !m.email) return;
     await setDoc(doc(fs, "logins", m.sid), { email: m.email, uid: user.uid, ready: false });
@@ -428,7 +557,7 @@ function loginPage(pg, panel) {
       const why = authState.pending === "verify" ? "We sent a verification link to your email. Open it, then log in again." : authState.pending === "rejected" ? "Your request was not approved. Please contact a panelist." : authState.pending ? "Your registration is still waiting for approval." : "No member or panelist access found for this account.";
       const wait = authState.pending === "pending" || authState.pending === "verify"; await signOut(auth); say(why, wait ? "" : "err"); setTimeout(() => { authBusy = false; }, 900);
     };
-    const run = async fn => { if (Date.now() < thr.until) return say(`Too many tries. Please wait ${Math.ceil((thr.until - Date.now()) / 1000)} seconds.`, "err"); authBusy = true; say("Please wait…"); try { const u = (await fn()).user; thr.n = 0; await finish(u); } catch (er) { authBusy = false; if (++thr.n >= 5) thr.until = Date.now() + Math.min(30 * (thr.n - 4), 600) * 1000; say(eMsg(er), "err"); } };
+    const run = async fn => { if (Date.now() < thr.until) return say(`Too many tries. Please wait ${Math.ceil((thr.until - Date.now()) / 1000)} seconds.`, "err"); authBusy = true; say("Please wait…"); try { const u = (await fn()).user; thr.n = 0; await finish(u); } catch (er) { authBusy = false; if (++thr.n >= 5) thr.until = Date.now() + Math.min(30 * (thr.n - 4), 600) * 1000; say(eMsg(er) + (!panel && !isNew && er.code === "auth/invalid-credential" ? " You can also try your email instead of the ID number." : ""), "err"); } };
     $(".lgF", pg).onsubmit = e => {
       e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)), key = d.key.trim().toLowerCase();
       if (isNew) { if (d.pw !== d.pw2) return say("Passwords do not match.", "err"); if (!strongPw(d.pw)) return say(PW_HINT, "err"); return run(() => createUserWithEmailAndPassword(auth, key, d.pw)); }
@@ -453,7 +582,7 @@ R.forgot = pg => {
       const L = await loginDoc(key);
       if (L) await sendPasswordResetEmail(auth, L.email);
       if (!L || !L.ready) await sendPasswordResetEmail(auth, authEmail(key)).catch(er => { if (!L) throw er; });
-      msg("#fM", L && L.ready ? `Reset link sent to ${maskMail(L.email)}. Check inbox and spam.` : "This is an older account, so the link went to the club email. Ask a panelist to forward it.", "ok");
+      msg("#fM", L && L.ready ? `Reset link sent to ${maskMail(L.email)}. Check inbox and spam.` : "We could not confirm an email for this ID. Enter your email here instead. Only very old accounts get the link at the club email.", "ok");
     } catch (er) { msg("#fM", eMsg(er), "err"); }
   };
 };

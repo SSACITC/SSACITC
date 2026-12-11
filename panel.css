@@ -145,3 +145,12 @@ details.att summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:8px;align-ite
 .application-tabs button.on{background:linear-gradient(110deg,#79dce9,#b18fe5);border-color:transparent;color:#0b1230;box-shadow:0 8px 22px #7bdcec30;font-weight:800}
 @media(min-width:560px){.application-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.application-tabs button{min-height:52px;font-size:14px}}
 .admin-home-controls{display:grid;gap:12px;margin:18px 0}.admin-home-controls>.panel{margin:0}.admin-home-controls #adminApplicationSettings>.panel{margin:0}.admin-home-controls .row2{align-items:center;gap:10px}.admin-home-controls .row2 h3{font-size:18px}.admin-home-controls .row2 .chip{white-space:nowrap}
+
+/* ---- registration photo: 1:1 cropper ---- */
+.photo-field{display:grid;gap:10px}
+.cropbox{display:grid;gap:8px;justify-items:center;padding:12px;border:1px dashed var(--line);border-radius:12px;background:rgba(255,255,255,.03)}
+.cropbox[hidden]{display:none}
+.cropcv{width:min(100%,280px);aspect-ratio:1/1;height:auto;border-radius:8px;background:#fff;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.cropcv:active{cursor:grabbing}
+.cropz{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px;width:min(100%,280px)}
+.cropz input{width:100%;padding:0}
