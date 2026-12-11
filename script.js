@@ -138,6 +138,17 @@ const msg = (sel, t, c) => { $(sel).innerHTML = `<span class="msg ${c || ""}">${
 const notif = (to, type, text) => { const n = db.get("notifs"); n.push({ id: uid(), to, type, text, at: Date.now(), read: false }); db.set("notifs", n); };
 const imgPng = (file, max = 480) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => { const i = new Image(); i.onload = () => { const k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement("canvas"); c.width = i.width * k; c.height = i.height * k; c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); res(c.toDataURL("image/webp", .85)); }; i.onerror = rej; i.src = r.result; }; r.onerror = rej; r.readAsDataURL(file); });
 const img = (file, max = 720) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => { const i = new Image(); i.onload = () => { const k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement("canvas"); c.width = i.width * k; c.height = i.height * k; c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", .72)); }; i.onerror = rej; i.src = r.result; }; r.onerror = rej; r.readAsDataURL(file); });
+async function memberPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const i = new Image(); i.src = url; await i.decode();
+    const k = Math.min(1, 420 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement("canvas");
+    c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k); c.getContext("2d").drawImage(i, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", .75);
+  } catch (e) {
+    throw { code: "custom/photo" };
+  } finally { URL.revokeObjectURL(url); }
+}
 const logout = () => { signOut(auth).then(() => { toast("Logged out"); go("home"); }); };
 
 // ---------- icons ----------
@@ -252,7 +263,7 @@ $$("[data-social]").forEach(a => { const u = CONFIG[a.dataset.social]; if (u) { 
 
 // ---------- registration / login / reset ----------
 const ERR = { "auth/invalid-credential": "Wrong ID/email or password.", "auth/wrong-password": "Wrong ID/email or password.", "auth/user-not-found": "No account found.", "auth/invalid-email": "That email does not look right.", "auth/email-already-in-use": "This ID or email already has an account. Please log in.", "auth/weak-password": "Password must be at least 6 characters.", "auth/too-many-requests": "Too many tries. Please wait a few minutes.", "auth/network-request-failed": "No internet connection.", "auth/popup-closed-by-user": "Google sign-in was closed.", "auth/operation-not-allowed": "This sign-in method is not enabled in Firebase yet." };
-const eMsg = e => ERR[e.code] || "Something went wrong: " + (e.code || e.message);
+const eMsg = e => ERR[e.code] || "Something went wrong: " + (e.code || e.message || "please try again");
 let regShown = true;
 const regOpen = () => { const x = db.get("settings").find(v => v.id === "reg"); return !x || x.open !== false; };
 // Registration confirmation form: open the browser print dialog so the student can save a PDF.
@@ -331,23 +342,34 @@ R.register = pg => {
     if (!strongPw(d.pw)) return msg("#regMsg", PW_HINT, "err");
     if (d.pw !== d.pw2) return msg("#regMsg", "Passwords do not match.", "err");
     const btn = $("button.primary", f); btn.disabled = true; msg("#regMsg", "Please wait…"); authBusy = true;
+    let made = null;
     try {
+      const photoURL = await memberPhoto(photoFile);
       if (await loginDoc(d.sid)) throw { code: "custom/id-used" };
       // an older account may already hold this ID
       try { const t = await createUserWithEmailAndPassword(auth, authEmail(d.sid), d.pw); await t.user.delete(); }
       catch (er) { throw er.code === "auth/email-already-in-use" ? { code: "custom/id-used" } : er; }
-      const cred = await createUserWithEmailAndPassword(auth, d.email, d.pw), id = cred.user.uid;
-      msg("#regMsg", "Saving your photo…"); const photoURL = await img(photoFile, 420);
-      const base = { id, photoURL, sid: d.sid, name: d.name.trim(), roll: d.roll.trim(), cls: d.cls, phone: d.phone.trim(), phone10: dg(d.phone), email: d.email, why: d.why.trim(), birth: okBirth(d.birth) ? d.birth : "", dept: d.dept, learn: d.learn, prog: [], at: Date.now(), registeredAt: Date.now(), registrationNo: makeRegistrationNo() };
+      let cred;
+      try { cred = await createUserWithEmailAndPassword(auth, d.email, d.pw); made = cred.user; }
+      catch (er) {
+        if (er.code !== "auth/email-already-in-use") throw er;
+        // finish a registration that stopped halfway (same email and password, no member record yet)
+        let c; try { c = await signInWithEmailAndPassword(auth, d.email, d.pw); } catch (x) { throw er; }
+        if ((await getDoc(doc(fs, "members", c.user.uid))).exists()) { await signOut(auth); throw er; }
+        cred = c;
+      }
+      const id = cred.user.uid;
+            const base = { id, photoURL, sid: d.sid, name: d.name.trim(), roll: d.roll.trim(), cls: d.cls, phone: d.phone.trim(), phone10: dg(d.phone), email: d.email, why: d.why.trim(), birth: okBirth(d.birth) ? d.birth : "", dept: d.dept, learn: d.learn, prog: [], at: Date.now(), registeredAt: Date.now(), registrationNo: makeRegistrationNo() };
       let match = true;
       try { await setDoc(doc(fs, "members", id), { ...base, status: "approved", mid: d.sid, how: "list", decidedAt: Date.now(), decidedBy: "Member list" }); }
       catch (er) { match = false; await setDoc(doc(fs, "members", id), { ...base, status: "pending" }); }
       await setDoc(doc(fs, "logins", d.sid), { email: d.email, uid: id, ready: true }).catch(e => console.warn("logins", e.code));
       await addDoc(collection(fs, "notifs"), { to: "p", type: match ? "joined" : "apply", text: match ? `${base.name} joined. The ID matched the member list.` : `${base.name} (Class ${base.cls}) applied to join.`, at: Date.now(), read: false }).catch(() => {});
+      made = null;
       base.status = match ? "approved" : "pending";
       pg.innerHTML = `<div class="panel"><h3>Thank you, ${esc(base.name)}!</h3><p class="muted">${match ? "Your ID matched the club member list, so your account is ready." : "Your ID number is not in the member list yet, so your request went to the panelists for review."}</p><p class="msg"><b>Registration No.:</b> ${esc(base.registrationNo)}</p><p class="muted small">Download and keep your official SSACITC registration form. You can save it as a PDF.</p><div class="btns row"><button class="btn primary" id="regPdf">Download Registration Form (PDF)</button><a class="btn ghost" href="#${match ? "m-home" : "home"}">${match ? "Open my account" : "Back to home"}</a></div></div>`;
       $("#regPdf").onclick = () => downloadRegistrationForm(base);
-    } catch (er) { btn.disabled = false; msg("#regMsg", eMsg(er), "err"); }
+    } catch (er) { console.error(er); if (made) await made.delete().catch(() => {}); btn.disabled = false; msg("#regMsg", eMsg(er), "err"); }
     setTimeout(() => { authBusy = false; }, 900);
   };
 };
@@ -363,7 +385,7 @@ R.joinus=pg=>{
   $$(".opt",pg).forEach(b=>b.onclick=()=>{pg.dataset.k=b.dataset.k;R.joinus(pg);});
   $("#jgo",pg).onclick=()=>go("register");
 };
-Object.assign(ERR, { "custom/id-used": "This ID is already registered. Please log in or use Forgot password." });
+Object.assign(ERR, { "custom/photo": "Your photo could not be opened. Take a screenshot of it and choose the screenshot.", "custom/id-used": "This ID is already registered. Please log in or use Forgot password." });
 const loginDoc = async sid => { try { const s = await getDoc(doc(fs, "logins", sid)); return s.exists() ? s.data() : null; } catch (e) { return null; } };
 const maskMail = e => e.replace(/^([^@]{1,2})[^@]*/, "$1***");
 // ID number -> the member's own email; older accounts still use the club alias.
